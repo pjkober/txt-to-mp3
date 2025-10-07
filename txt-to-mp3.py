@@ -6,20 +6,41 @@ import time
 import datetime
 import threading
 import unicodedata
+import logging
+import argparse
+import platform
+import shutil
 from functools import lru_cache
 from multiprocessing import Pool, cpu_count
+from typing import Any, Dict, List, Tuple, Optional
+
+
+# Logging setup
+def setup_logging(debug: bool) -> None:
+    """Configures logging with timestamp and level."""
+    level = logging.DEBUG if debug else logging.INFO
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
 
 @lru_cache(maxsize=1)
-def get_available_voices():
-    """Cache wyników aby uniknąć wielokrotnego wywoływania 'say -v ?'"""
-    result = subprocess.run(['say', '-v', '?'], capture_output=True, text=True)
+def get_available_voices() -> Dict[str, List[str]]:
+    """Zwraca słownik dostępnych głosów pogrupowanych wg języka.
+
+    Klucz: kod języka (np. 'EN'), wartość: lista nazw głosów dla danego języka.
+    Wynik jest cache'owany, aby uniknąć wielokrotnego wywoływania `say -v ?`.
+    """
+    result = subprocess.run(["say", "-v", "?"], capture_output=True, text=True)
     voices = {}
-    for line in result.stdout.split('\n'):
+    for line in result.stdout.split("\n"):
         line = line.strip()
-        if not line or '#' not in line:
+        if not line or "#" not in line:
             continue
 
-        hash_pos = line.find('#')
+        hash_pos = line.find("#")
         if hash_pos == -1:
             continue
 
@@ -29,11 +50,11 @@ def get_available_voices():
             continue
 
         lang_code = parts[-1]
-        if '_' not in lang_code:
+        if "_" not in lang_code:
             continue
 
-        lang = lang_code.split('_')[0].upper()
-        voice_name = ' '.join(parts[:-1])
+        lang = lang_code.split("_")[0].upper()
+        voice_name = " ".join(parts[:-1])
 
         if lang not in voices:
             voices[lang] = []
@@ -41,8 +62,9 @@ def get_available_voices():
 
     return voices
 
-def show_progress(file, stop_event, stage):
-    """Zoptymalizowany progress - mniej częste sprawdzanie pliku"""
+
+def show_progress(file: str, stop_event: threading.Event, stage: str) -> None:
+    """Wyświetla postęp rozmiaru pliku okresowo aż do ustawienia stop_event."""
     last_size = 0
     check_interval = 0.5
     while not stop_event.is_set():
@@ -57,14 +79,16 @@ def show_progress(file, stop_event, stage):
                 pass
         time.sleep(check_interval)
 
-def get_language_code(voice, voices):
+
+def get_language_code(voice: str, voices: Dict[str, List[str]]) -> str:
     for lang, voice_list in voices.items():
         if voice in voice_list:
             return lang.lower()
     return "unknown"
 
-def format_time_duration(seconds):
-    """Formatuje czas w sekundach na czytelny format"""
+
+def format_time_duration(seconds: float) -> str:
+    """Formatuje czas (s) na czytelny ciąg znaków (s/m/h)."""
     if seconds < 60:
         return f"{seconds:.1f}s"
     elif seconds < 3600:
@@ -77,24 +101,29 @@ def format_time_duration(seconds):
         secs = seconds % 60
         return f"{hours}h {minutes}m {secs:.1f}s"
 
-# Pre-kompilowany regex dla lepszej wydajności
-PROBLEMATIC_CHARS_PATTERN = re.compile(r'[`\\$!]')
 
-def find_problematic_characters(text):
-    """Zoptymalizowana detekcja problematycznych znaków"""
+# Pre-kompilowany regex dla lepszej wydajności
+PROBLEMATIC_CHARS_PATTERN = re.compile(r"[`\\$!]")
+
+
+def find_problematic_characters(text: str) -> List[Tuple[int, str, int, str]]:
+    """Wykrywa potencjalnie problematyczne znaki w tekście.
+
+    Zwraca listę krotek: (pozycja, znak, kod_ascii, powód).
+    """
     problematic_chars = []
 
     for match in PROBLEMATIC_CHARS_PATTERN.finditer(text):
         pos = match.start()
         char = match.group()
-        if pos == 0 or text[pos-1] != '\\':
+        if pos == 0 or text[pos - 1] != "\\":
             problematic_chars.append((pos, char, ord(char), "Shell special character"))
 
     for i, char in enumerate(text):
         char_code = ord(char)
         category = unicodedata.category(char)
 
-        if category.startswith('C') and char not in '\n\r\t':
+        if category.startswith("C") and char not in "\n\r\t":
             problematic_chars.append((i, char, char_code, f"Control character ({category})"))
         elif char_code > 65535:
             problematic_chars.append((i, char, char_code, "Extended Unicode"))
@@ -102,35 +131,39 @@ def find_problematic_characters(text):
     problematic_chars.sort(key=lambda x: x[0])
     return problematic_chars
 
-def get_line_number(text, position):
-    """Zwraca numer linii dla danej pozycji w tekście"""
-    return text[:position].count('\n') + 1
 
-def get_context_around_position(text, position, context_length=50):
-    """Zmniejszony domyślny kontekst dla szybszego działania"""
+def get_line_number(text: str, position: int) -> int:
+    """Zwraca numer linii dla danej pozycji w tekście."""
+    return text[:position].count("\n") + 1
+
+
+def get_context_around_position(text: str, position: int, context_length: int = 50) -> Tuple[str, str]:
+    """Zwraca skrócony kontekst (przed, po) wokół pozycji w tekście."""
     start = max(0, position - context_length)
     end = min(len(text), position + context_length)
     before = text[start:position]
     after = text[position:end]
     return before, after
 
+
 # Pre-zdefiniowany słownik zamian dla lepszej wydajności
-TEXT_REPLACEMENTS = {
+TEXT_REPLACEMENTS: Dict[str, str] = {
     '"': '"',
     '"': '"',
-    ''': "'",
-    ''': "'",
-    '—': '-',
-    '–': '-',
-    '…': '...',
-    '`': "'",
-    '\u00a0': ' ',
-    '\u2028': '\n',
-    '\u2029': '\n\n',
+    """: "'",
+    """: "'",
+    "—": "-",
+    "–": "-",
+    "…": "...",
+    "`": "'",
+    "\u00a0": " ",
+    "\u2028": "\n",
+    "\u2029": "\n\n",
 }
 
-def clean_text_for_say(text):
-    """Zoptymalizowane czyszczenie tekstu"""
+
+def clean_text_for_say(text: str) -> str:
+    """Czyści tekst z problematycznych znaków przy zachowaniu czytelności."""
     cleaned_text = text
     for old, new in TEXT_REPLACEMENTS.items():
         if old in cleaned_text:
@@ -141,37 +174,34 @@ def clean_text_for_say(text):
         char_code = ord(char)
 
         if char_code < 128:
-            if char_code >= 32 or char in '\n\r\t':
+            if char_code >= 32 or char in "\n\r\t":
                 filtered_chars.append(char)
         else:
             category = unicodedata.category(char)
-            if (category.startswith(('L', 'N', 'P', 'Z')) or
-                category == 'Sm'):
+            if category.startswith(("L", "N", "P", "Z")) or category == "Sm":
                 filtered_chars.append(char)
 
-    return ''.join(filtered_chars)
+    return "".join(filtered_chars)
 
-def split_text_by_paragraphs(text, num_parts):
-    """
-    Podziel tekst na określoną liczbę części, zachowując akapity.
-    Każda część kończy się nową linią (akapitem).
-    """
+
+def split_text_by_paragraphs(text: str, num_parts: int) -> List[str]:
+    """Dzieli tekst na num_parts części, preferując granice akapitów."""
     if num_parts <= 1:
         return [text]
 
     # Znajdź wszystkie pozycje podwójnych nowych linii (końce akapitów)
     paragraph_ends = []
     for i, char in enumerate(text):
-        if char == '\n':
+        if char == "\n":
             # Sprawdź czy to koniec akapitu (podwójna nowa linia lub koniec tekstu)
-            if i + 1 < len(text) and text[i + 1] == '\n':
+            if i + 1 < len(text) and text[i + 1] == "\n":
                 paragraph_ends.append(i + 2)  # Po podwójnej nowej linii
             elif i == len(text) - 1:
                 paragraph_ends.append(i + 1)  # Koniec tekstu
 
     # Jeśli nie ma wyraźnych akapitów, znajdź pojedyncze nowe linie
     if not paragraph_ends:
-        paragraph_ends = [i + 1 for i, char in enumerate(text) if char == '\n']
+        paragraph_ends = [i + 1 for i, char in enumerate(text) if char == "\n"]
 
     # Jeśli nadal nie ma podziałów, podziel na równe części na granicach słów
     if not paragraph_ends:
@@ -181,7 +211,7 @@ def split_text_by_paragraphs(text, num_parts):
         for i in range(num_parts):
             start_idx = i * words_per_part
             end_idx = (i + 1) * words_per_part if i < num_parts - 1 else len(words)
-            parts.append(' '.join(words[start_idx:end_idx]))
+            parts.append(" ".join(words[start_idx:end_idx]))
         return parts
 
     if not paragraph_ends:
@@ -210,7 +240,7 @@ def split_text_by_paragraphs(text, num_parts):
 
         # Znajdź najbliższy koniec akapitu
         best_end = paragraph_ends[-1]  # Domyślnie koniec tekstu
-        min_distance = float('inf')
+        min_distance = float("inf")
 
         for end_pos in paragraph_ends:
             if end_pos > current_start:  # Musi być po początku
@@ -235,23 +265,83 @@ def split_text_by_paragraphs(text, num_parts):
 
     return parts
 
-def process_text_chunk(args):
+
+def ensure_environment_ready() -> None:
+    """Validates that we are on macOS and required binaries are available."""
+    if platform.system() != "Darwin":
+        print("Error: This script requires macOS (Darwin).")
+        sys.exit(1)
+    if shutil.which("say") is None:
+        print("Error: Required binary 'say' not found in PATH.")
+        sys.exit(1)
+    if shutil.which("afconvert") is None:
+        print("Error: Required binary 'afconvert' not found in PATH.")
+        sys.exit(1)
+
+
+def run_with_retries(
+    cmd: List[str],
+    timeout_seconds: float,
+    retries: int,
+    backoff_seconds: float,
+    stage: str,
+) -> subprocess.CompletedProcess:
+    """Runs subprocess with timeout and simple exponential backoff retries."""
+    attempt = 0
+    last_exc: Optional[Exception] = None
+    while attempt <= retries:
+        try:
+            return subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout_seconds if timeout_seconds > 0 else None,
+            )
+        except subprocess.TimeoutExpired as e:
+            last_exc = e
+            logging.warning("%s timed out (attempt %d/%d)", stage, attempt + 1, retries + 1)
+        except Exception as e:
+            last_exc = e
+            logging.warning("%s failed (attempt %d/%d): %s", stage, attempt + 1, retries + 1, e)
+
+        attempt += 1
+        if attempt <= retries:
+            time.sleep(backoff_seconds * (2 ** (attempt - 1)))
+
+    assert last_exc is not None
+    raise last_exc
+
+
+def process_text_chunk(args: Tuple[str, str, str, int, str, str, float, int, float, str]) -> Dict[str, Any]:
+    """Przetwarza jeden fragment tekstu na plik MP3.
+
+    args: (chunk_text, voice, language, chunk_id, base_name, temp_dir)
+    Zwraca słownik z informacjami o wyniku przetwarzania.
     """
-    Przetwarza jeden fragment tekstu na plik MP3.
-    Argumenty: (chunk_text, voice, language, chunk_id, base_name, temp_dir)
-    """
-    chunk_text, voice, language, chunk_id, base_name, temp_dir = args
+    (
+        chunk_text,
+        voice,
+        language,
+        chunk_id,
+        base_name,
+        temp_dir,
+        timeout_seconds,
+        retries,
+        backoff_seconds,
+        output_dir,
+    ) = args
 
     # Nazwy plików
     temp_text_file = os.path.join(temp_dir, f"temp_text_{chunk_id}.tmp-txt")
     temp_aiff_file = os.path.join(temp_dir, f"temp_audio_{chunk_id}.aiff")
-    output_mp3_file = f"{base_name}_{chunk_id}.mp3"
+    output_mp3_file = os.path.join(output_dir, f"{base_name}_{chunk_id}.mp3")
 
     process_start = time.time()
 
     try:
         # Zapisz tekst do pliku tymczasowego
-        with open(temp_text_file, 'w', encoding='utf-8') as f:
+        with open(temp_text_file, "w", encoding="utf-8") as f:
             f.write(chunk_text)
 
         print(f"  Chunk {chunk_id}: Processing {len(chunk_text)} characters...")
@@ -260,39 +350,38 @@ def process_text_chunk(args):
         print(f"  Chunk {chunk_id}: Generating AIFF...")
         stop_event_aiff = threading.Event()
         progress_thread_aiff = threading.Thread(
-            target=show_progress,
-            args=(temp_aiff_file, stop_event_aiff, f"Chunk {chunk_id} AIFF"),
-            daemon=True
+            target=show_progress, args=(temp_aiff_file, stop_event_aiff, f"Chunk {chunk_id} AIFF"), daemon=True
         )
         progress_thread_aiff.start()
 
-        result = subprocess.run(
+        result = run_with_retries(
             ["say", "-v", voice, "-o", temp_aiff_file, "-f", temp_text_file],
-            capture_output=True, text=True, check=False
+            timeout_seconds,
+            retries,
+            backoff_seconds,
+            stage=f"say (chunk {chunk_id})",
         )
 
         stop_event_aiff.set()
         progress_thread_aiff.join(timeout=0.5)
 
         if result.returncode != 0:
-            raise subprocess.CalledProcessError(
-                result.returncode, f"say (chunk {chunk_id})",
-                stderr=result.stderr
-            )
+            raise subprocess.CalledProcessError(result.returncode, f"say (chunk {chunk_id})", stderr=result.stderr)
 
         # Konwertuj do MP3 z progress monitoringiem
         print(f"\n  Chunk {chunk_id}: Converting to MP3...")
         stop_event_mp3 = threading.Event()
         progress_thread_mp3 = threading.Thread(
-            target=show_progress,
-            args=(output_mp3_file, stop_event_mp3, f"Chunk {chunk_id} MP3"),
-            daemon=True
+            target=show_progress, args=(output_mp3_file, stop_event_mp3, f"Chunk {chunk_id} MP3"), daemon=True
         )
         progress_thread_mp3.start()
 
-        result = subprocess.run(
+        result = run_with_retries(
             ["afconvert", "-f", "mp4f", "-d", "aac", temp_aiff_file, output_mp3_file],
-            capture_output=True, text=True, check=False
+            timeout_seconds,
+            retries,
+            backoff_seconds,
+            stage=f"afconvert (chunk {chunk_id})",
         )
 
         stop_event_mp3.set()
@@ -300,8 +389,7 @@ def process_text_chunk(args):
 
         if result.returncode != 0:
             raise subprocess.CalledProcessError(
-                result.returncode, f"afconvert (chunk {chunk_id})",
-                stderr=result.stderr
+                result.returncode, f"afconvert (chunk {chunk_id})", stderr=result.stderr
             )
 
         # Sprawdź wynikowy plik
@@ -311,21 +399,24 @@ def process_text_chunk(args):
         process_time = time.time() - process_start
         file_size = os.path.getsize(output_mp3_file) / (1024 * 1024)
 
-        print(f"  Chunk {chunk_id}: Completed in {format_time_duration(process_time)} -> {output_mp3_file} ({file_size:.2f} MB)")
+        print(
+            f"  Chunk {chunk_id}: Completed in {format_time_duration(process_time)} -> {output_mp3_file} "
+            f"({file_size:.2f} MB)"
+        )
 
         return {
-            'chunk_id': chunk_id,
-            'output_file': output_mp3_file,
-            'process_time': process_time,
-            'file_size': file_size,
-            'success': True
+            "chunk_id": chunk_id,
+            "output_file": output_mp3_file,
+            "process_time": process_time,
+            "file_size": file_size,
+            "success": True,
         }
 
     except Exception as e:
         return {
-            'chunk_id': chunk_id,
-            'error': str(e),
-            'success': False
+            "chunk_id": chunk_id,
+            "error": f"Chunk {chunk_id} failed (voice={voice}, lang={language}): {e}",
+            "success": False,
         }
 
     finally:
@@ -334,11 +425,21 @@ def process_text_chunk(args):
             if os.path.exists(temp_file):
                 try:
                     os.remove(temp_file)
-                except:
+                except OSError:
                     pass
 
-def txt_to_mp3_sequential(input_file, language_or_voice):
-    """Sekwencyjne przetwarzanie dla małych plików - zachowuje pełną funkcjonalność v6"""
+
+def txt_to_mp3_sequential(
+    input_file: str,
+    language_or_voice: str,
+    *,
+    timeout_seconds: float = 0,
+    retries: int = 0,
+    backoff_seconds: float = 0.5,
+    output_dir: str = ".",
+    filename_template: str = "{base}_{lang}-{voice}",
+) -> None:
+    """Sekwencyjne przetwarzanie dla małych plików (pełna funkcjonalność v6)."""
     total_start_time = time.time()
 
     if not os.path.exists(input_file):
@@ -370,14 +471,21 @@ def txt_to_mp3_sequential(input_file, language_or_voice):
 
     current_time = datetime.datetime.now().strftime("%H-%M-%S")
     base_name = os.path.splitext(os.path.basename(input_file))[0]
-    output_file = f"{base_name}_{language.lower()}-{voice.lower()}.mp3"
+    safe_lang = language.lower()
+    safe_voice = voice.lower()
+    output_stem = filename_template.format(base=base_name, lang=safe_lang, voice=safe_voice, time=current_time)
+    output_file = os.path.join(output_dir, f"{output_stem}.mp3")
     temp_aiff = f"__temp{current_time}-{voice}.aiff"
 
     try:
         print(f"Reading file: {input_file}")
         file_read_start = time.time()
-        with open(input_file, 'r', encoding='utf-8') as file:
-            original_text = file.read()
+        try:
+            with open(input_file, "r", encoding="utf-8") as file:
+                original_text = file.read()
+        except OSError as e:
+            print(f"Error: Failed to read input file '{input_file}': {e}")
+            sys.exit(1)
         file_read_time = time.time() - file_read_start
 
         print(f"Analyzing text ({len(original_text)} characters)...")
@@ -418,20 +526,21 @@ def txt_to_mp3_sequential(input_file, language_or_voice):
 
         stop_event_aiff = threading.Event()
         progress_thread_aiff = threading.Thread(
-            target=show_progress,
-            args=(temp_aiff, stop_event_aiff, "AIFF"),
-            daemon=True
+            target=show_progress, args=(temp_aiff, stop_event_aiff, "AIFF"), daemon=True
         )
         progress_thread_aiff.start()
 
         # Zapisz tekst do pliku tymczasowego
         temp_text_file = f"__temp_text_{current_time}.tmp-txt"
-        with open(temp_text_file, 'w', encoding='utf-8') as f:
+        with open(temp_text_file, "w", encoding="utf-8") as f:
             f.write(text)
 
-        result = subprocess.run(
+        result = run_with_retries(
             ["say", "-v", voice, "-o", temp_aiff, "-f", temp_text_file],
-            capture_output=True, text=True, check=False
+            timeout_seconds,
+            retries,
+            backoff_seconds,
+            stage="say (sequential)",
         )
 
         stop_event_aiff.set()
@@ -440,7 +549,7 @@ def txt_to_mp3_sequential(input_file, language_or_voice):
         aiff_time = time.time() - aiff_start_time
 
         if result.returncode != 0:
-            print(f"\nError in 'say' command:")
+            print("\nError in 'say' command:")
             print(f"Return code: {result.returncode}")
             if result.stderr:
                 print(f"Error output: {result.stderr}")
@@ -449,7 +558,7 @@ def txt_to_mp3_sequential(input_file, language_or_voice):
         if not os.path.exists(temp_aiff) or os.path.getsize(temp_aiff) == 0:
             raise Exception(f"AIFF file was not created or is empty: {temp_aiff}")
 
-        print(f"\nAIFF generation completed in {format_time_duration(aiff_time)}")
+        print("\nAIFF generation completed in " + f"{format_time_duration(aiff_time)}")
 
         # Konwersja do MP3
         print("2nd-step - Converting AIFF to MP3...")
@@ -457,15 +566,16 @@ def txt_to_mp3_sequential(input_file, language_or_voice):
 
         stop_event_mp3 = threading.Event()
         progress_thread_mp3 = threading.Thread(
-            target=show_progress,
-            args=(output_file, stop_event_mp3, "MP3"),
-            daemon=True
+            target=show_progress, args=(output_file, stop_event_mp3, "MP3"), daemon=True
         )
         progress_thread_mp3.start()
 
-        result = subprocess.run(
+        result = run_with_retries(
             ["afconvert", "-f", "mp4f", "-d", "aac", temp_aiff, output_file],
-            capture_output=True, text=True, check=False
+            timeout_seconds,
+            retries,
+            backoff_seconds,
+            stage="afconvert (sequential)",
         )
 
         stop_event_mp3.set()
@@ -487,9 +597,9 @@ def txt_to_mp3_sequential(input_file, language_or_voice):
         total_time = time.time() - total_start_time
         final_size = os.path.getsize(output_file) / (1024 * 1024)
 
-        print(f"\n3rd-step - Conversion completed!")
+        print("\n3rd-step - Conversion completed!")
         print(f"Audio file ({final_size:.2f} MB) saved as: {output_file}")
-        print(f"\n=== TIMING SUMMARY ===")
+        print("\n=== TIMING SUMMARY ===")
         print(f"File reading:     {format_time_duration(file_read_time)}")
         print(f"Text analysis:    {format_time_duration(analysis_time)}")
         print(f"AIFF generation:  {format_time_duration(aiff_time)}")
@@ -501,7 +611,7 @@ def txt_to_mp3_sequential(input_file, language_or_voice):
         words_estimate = len(original_text.split())
         words_per_minute = (words_estimate / total_time) * 60
 
-        print(f"\n=== PERFORMANCE STATS ===")
+        print("\n=== PERFORMANCE STATS ===")
         print(f"Characters processed: {len(original_text):,}")
         print(f"Estimated words:      {words_estimate:,}")
         print(f"Processing speed:     {chars_per_second:.0f} chars/sec")
@@ -509,10 +619,10 @@ def txt_to_mp3_sequential(input_file, language_or_voice):
         print()
 
     except subprocess.CalledProcessError as e:
-        print(f"\nError during conversion: Command '{e.cmd}' returned non-zero exit status {e.returncode}")
+        print(f"\nError during conversion: command '{e.cmd}' returned exit status {e.returncode}")
         sys.exit(1)
     except Exception as e:
-        print(f"\nUnexpected error: {e}")
+        print(f"\nUnexpected error (sequential, file={input_file}, voice/lang={language_or_voice}): {e}")
         sys.exit(1)
     finally:
         # Bezpieczne zatrzymanie wątków
@@ -531,17 +641,27 @@ def txt_to_mp3_sequential(input_file, language_or_voice):
         if temp_aiff and os.path.exists(temp_aiff):
             try:
                 os.remove(temp_aiff)
-            except:
+            except OSError:
                 pass
 
         if temp_text_file and os.path.exists(temp_text_file):
             try:
                 os.remove(temp_text_file)
-            except:
+            except OSError:
                 pass
 
-def txt_to_mp3_parallel(input_file, language_or_voice):
-    """Równoległe przetwarzanie dla większych plików"""
+
+def txt_to_mp3_parallel(
+    input_file: str,
+    language_or_voice: str,
+    *,
+    timeout_seconds: float = 0,
+    retries: int = 0,
+    backoff_seconds: float = 0.5,
+    force_parts: Optional[int] = None,
+    output_dir: str = ".",
+) -> None:
+    """Równoległe przetwarzanie dla większych plików."""
     total_start_time = time.time()
 
     if not os.path.exists(input_file):
@@ -568,20 +688,31 @@ def txt_to_mp3_parallel(input_file, language_or_voice):
         print(f"Reading and analyzing file: {input_file}")
         file_read_start = time.time()
 
-        with open(input_file, 'r', encoding='utf-8') as file:
-            original_text = file.read()
+        try:
+            with open(input_file, "r", encoding="utf-8") as file:
+                original_text = file.read()
+        except OSError as e:
+            print(f"Error: Failed to read input file '{input_file}': {e}")
+            sys.exit(1)
 
         file_size_kb = len(original_text) / 1024
 
         # Określ liczbę części
-        if file_size_kb < 200:
+        if force_parts == 1 or file_size_kb < 200 and not force_parts:
             print(f"File size: {file_size_kb:.1f} KB - using sequential processing")
-            return txt_to_mp3_sequential(input_file, language_or_voice)
-        elif file_size_kb < 500:
-            num_parts = 5
+            return txt_to_mp3_sequential(
+                input_file,
+                language_or_voice,
+                timeout_seconds=timeout_seconds,
+                retries=retries,
+                backoff_seconds=backoff_seconds,
+                output_dir=output_dir,
+            )
+        elif (file_size_kb < 500 and not force_parts) or (force_parts and force_parts <= 5):
+            num_parts = force_parts if force_parts else 5
             print(f"File size: {file_size_kb:.1f} KB - splitting into {num_parts} parts")
         else:
-            num_parts = 10
+            num_parts = force_parts if force_parts else 10
             print(f"File size: {file_size_kb:.1f} KB - splitting into {num_parts} parts")
 
         # Wyczyść tekst
@@ -606,23 +737,38 @@ def txt_to_mp3_parallel(input_file, language_or_voice):
         base_name = os.path.splitext(os.path.basename(input_file))[0]
         temp_dir = f"__temp_parallel_{datetime.datetime.now().strftime('%H-%M-%S')}"
         os.makedirs(temp_dir, exist_ok=True)
+        os.makedirs(output_dir, exist_ok=True)
 
         process_args = []
         for i, chunk in enumerate(text_chunks):
-            process_args.append((chunk, voice, language, i, base_name, temp_dir))
+            process_args.append(
+                (
+                    chunk,
+                    voice,
+                    language,
+                    i,
+                    base_name,
+                    temp_dir,
+                    timeout_seconds,
+                    retries,
+                    backoff_seconds,
+                    output_dir,
+                )
+            )
 
         # Uruchom równoległe przetwarzanie
-        print(f"\nStarting parallel processing with {min(len(text_chunks), cpu_count())} processes...")
+        max_procs = max(1, min(len(text_chunks), cpu_count()))
+        print(f"\nStarting parallel processing with {max_procs} processes...")
         parallel_start = time.time()
 
-        with Pool(processes=min(len(text_chunks), cpu_count())) as pool:
+        with Pool(processes=max_procs) as pool:
             results = pool.map(process_text_chunk, process_args)
 
         parallel_time = time.time() - parallel_start
 
         # Przeanalizuj wyniki
-        successful_results = [r for r in results if r['success']]
-        failed_results = [r for r in results if not r['success']]
+        successful_results = [r for r in results if r["success"]]
+        failed_results = [r for r in results if not r["success"]]
 
         if failed_results:
             print(f"\nERRORS occurred in {len(failed_results)} chunks:")
@@ -637,18 +783,21 @@ def txt_to_mp3_parallel(input_file, language_or_voice):
 
         # Podsumowanie
         total_time = time.time() - total_start_time
-        total_size = sum(r['file_size'] for r in successful_results)
+        total_size = sum(r["file_size"] for r in successful_results)
 
-        print(f"\n=== PARALLEL CONVERSION COMPLETED ===")
+        print("\n=== PARALLEL CONVERSION COMPLETED ===")
         print(f"Successful chunks: {len(successful_results)}/{len(text_chunks)}")
         print(f"Total output size: {total_size:.2f} MB")
-        print(f"Files created:")
+        print("Files created:")
 
-        for result in sorted(successful_results, key=lambda x: x['chunk_id']):
+        for result in sorted(successful_results, key=lambda x: x["chunk_id"]):
             print(f"  {result['output_file']} ({result['file_size']:.2f} MB)")
 
-        print(f"\n=== TIMING SUMMARY ===")
-        print(f"File reading:       {format_time_duration(time.time() - file_read_start - analysis_time - split_time - parallel_time)}")
+        print("\n=== TIMING SUMMARY ===")
+        print(
+            "File reading:       "
+            + f"{format_time_duration(time.time() - file_read_start - analysis_time - split_time - parallel_time)}"
+        )
         print(f"Text analysis:      {format_time_duration(analysis_time)}")
         print(f"Text splitting:     {format_time_duration(split_time)}")
         print(f"Parallel processing: {format_time_duration(parallel_time)}")
@@ -659,42 +808,76 @@ def txt_to_mp3_parallel(input_file, language_or_voice):
         words_estimate = len(original_text.split())
         words_per_minute = (words_estimate / total_time) * 60
 
-        print(f"\n=== PERFORMANCE STATS ===")
+        print("\n=== PERFORMANCE STATS ===")
         print(f"Characters processed: {len(original_text):,}")
         print(f"Processing speed:     {chars_per_second:.0f} chars/sec")
         print(f"                      {words_per_minute:.0f} words/min")
         print(f"Parallelization:      {len(text_chunks)} chunks, {min(len(text_chunks), cpu_count())} processes")
 
     except Exception as e:
-        print(f"\nUnexpected error: {e}")
+        print(f"\nUnexpected error (parallel, file={input_file}, voice/lang={language_or_voice}): {e}")
         sys.exit(1)
     finally:
         # Cleanup temp directory
-        if 'temp_dir' in locals() and os.path.exists(temp_dir):
+        if "temp_dir" in locals() and os.path.exists(temp_dir):
             try:
                 import shutil
+
                 shutil.rmtree(temp_dir)
-            except:
+            except OSError:
                 pass
 
-def main():
-    if len(sys.argv) != 3:
-        print("Usage: python txt-to-mp3_v7_parallel.py FILE.TXT LANGUAGE_OR_VOICE")
-        print("Example: python txt-to-mp3_v7_parallel.py document.txt EN")
-        print("         python txt-to-mp3_v7_parallel.py document.txt Samantha")
-        print("")
-        print("Processing modes:")
-        print("  < 200KB: Sequential processing (single file)")
-        print("  200-500KB: Parallel processing (5 parts)")
-        print("  > 500KB: Parallel processing (10 parts)")
-        sys.exit(1)
 
-    input_file = sys.argv[1]
-    language_or_voice = sys.argv[2]
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Convert text file to MP3 using macOS 'say' and 'afconvert'",
+    )
+    parser.add_argument("input_file", help="Path to input .txt file")
+    parser.add_argument("language_or_voice", help="Language code (e.g., EN) or voice name (e.g., Samantha)")
+    parser.add_argument("--mode", choices=["auto", "sequential", "parallel"], default="auto", help="Processing mode")
+    parser.add_argument(
+        "--chunks", type=int, default=None, help="Force number of chunks in parallel mode (1 => sequential)"
+    )
+    parser.add_argument(
+        "--timeout", type=float, default=0, help="Timeout in seconds for external commands (0=disabled)"
+    )
+    parser.add_argument("--retries", type=int, default=0, help="Number of retries for external commands")
+    parser.add_argument("--backoff", type=float, default=0.5, help="Initial backoff seconds between retries")
+    parser.add_argument("--output-dir", default=".", help="Output directory for MP3 files")
+    parser.add_argument(
+        "--filename-template",
+        default="{base}_{lang}-{voice}",
+        help="Filename template for sequential output (placeholders: {base},{lang},{voice},{time})",
+    )
+    parser.add_argument("--debug", action="store_true", help="Enable debug logging")
 
-    # Główna funkcja decydująca o trybie przetwarzania
-    txt_to_mp3_parallel(input_file, language_or_voice)
+    args = parser.parse_args()
+
+    setup_logging(args.debug)
+    ensure_environment_ready()
+
+    if args.mode == "sequential" or (args.chunks == 1):
+        txt_to_mp3_sequential(
+            args.input_file,
+            args.language_or_voice,
+            timeout_seconds=args.timeout,
+            retries=args.retries,
+            backoff_seconds=args.backoff,
+            output_dir=args.output_dir,
+            filename_template=args.filename_template,
+        )
+    else:
+        force_parts = args.chunks if args.chunks and args.chunks > 0 else None
+        txt_to_mp3_parallel(
+            args.input_file,
+            args.language_or_voice,
+            timeout_seconds=args.timeout,
+            retries=args.retries,
+            backoff_seconds=args.backoff,
+            force_parts=force_parts,
+            output_dir=args.output_dir,
+        )
+
 
 if __name__ == "__main__":
     main()
-

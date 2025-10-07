@@ -1,38 +1,38 @@
 ## Tasks
 
-- [ ] 1.0 Code Quality and Style (PEP 8, formatting, lint)
-  - [ ] 1.1 Add Black/Flake8 config and formatting script in `README.md`
-  - [ ] 1.2 Ensure `txt-to-mp3.py` passes Flake8 with zero errors
-  - [ ] 1.3 Add pre-commit hook config for Black/Flake8
-  - [ ] 1.4 Enforce max line length and no unused imports
+- [x] 1.0 Code Quality and Style (PEP 8, formatting, lint)
+  - [x] 1.1 Add Black/Flake8 config and formatting script in `README.md`
+  - [x] 1.2 Ensure `txt-to-mp3.py` passes Flake8 with zero errors
+  - [x] 1.3 Add pre-commit hook config for Black/Flake8
+  - [x] 1.4 Enforce max line length and no unused imports
 
-- [ ] 2.0 Typing and Public API Docstrings
-  - [ ] 2.1 Add type hints to all public functions in `txt-to-mp3.py`
-  - [ ] 2.2 Add Google/NumPy-style docstrings to public functions/classes
-  - [ ] 2.3 Add `mypy` config and ensure `mypy` passes
+- [x] 2.0 Typing and Public API Docstrings
+  - [x] 2.1 Add type hints to all public functions in `txt-to-mp3.py`
+  - [x] 2.2 Add Google/NumPy-style docstrings to public functions/classes
+  - [x] 2.3 Add `mypy` config and ensure `mypy` passes
 
-- [ ] 3.0 Error Handling and Exit Codes
-  - [ ] 3.1 Replace broad `except:` with specific exceptions
-  - [ ] 3.2 Propagate errors with context (operation, file, voice)
-  - [ ] 3.3 Standardize exit codes (0 success, non-zero failures)
-  - [ ] 3.4 Validate all inputs early with clear messages
+- [x] 3.0 Error Handling and Exit Codes
+  - [x] 3.1 Replace broad `except:` with specific exceptions
+  - [x] 3.2 Propagate errors with context (operation, file, voice)
+  - [x] 3.3 Standardize exit codes (0 success, non-zero failures)
+  - [x] 3.4 Validate all inputs early with clear messages
 
-- [ ] 4.0 Logging and Observability
-  - [ ] 4.1 Replace prints with structured logging (levels: INFO/ERROR)
-  - [ ] 4.2 Include context (timestamp, module, operation) in logs
-  - [ ] 4.3 Add optional debug mode (env var) for verbose logs
+- [x] 4.0 Logging and Observability
+  - [x] 4.1 Replace prints with structured logging (levels: INFO/ERROR)
+  - [x] 4.2 Include context (timestamp, module, operation) in logs
+  - [x] 4.3 Add optional debug mode (env var) for verbose logs
 
-- [ ] 5.0 Concurrency, Performance, and Resilience
-  - [ ] 5.1 Add timeouts to external commands (`say`, `afconvert`)
-  - [ ] 5.2 Add retry with backoff for transient failures of external commands
-  - [ ] 5.3 Guard parallel pool size; handle pool errors gracefully
-  - [ ] 5.4 Ensure temporary files/dirs are cleaned up on all paths
+- [x] 5.0 Concurrency, Performance, and Resilience
+  - [x] 5.1 Add timeouts to external commands (`say`, `afconvert`)
+  - [x] 5.2 Add retry with backoff for transient failures of external commands
+  - [x] 5.3 Guard parallel pool size; handle pool errors gracefully
+  - [x] 5.4 Ensure temporary files/dirs are cleaned up on all paths
 
-- [ ] 6.0 CLI UX and Configuration
-  - [ ] 6.1 Improve usage/help text; add `--help` and flags (voice/lang)
-  - [ ] 6.2 Validate environment dependencies (macOS, `say`, `afconvert`)
-  - [ ] 6.3 Add `--sequential`/`--parallel` override and chunk controls
-  - [ ] 6.4 Support output directory and filename templating
+- [x] 6.0 CLI UX and Configuration
+  - [x] 6.1 Improve usage/help text; add `--help` and flags (voice/lang)
+  - [x] 6.2 Validate environment dependencies (macOS, `say`, `afconvert`)
+  - [x] 6.3 Add `--sequential`/`--parallel` override and chunk controls
+  - [x] 6.4 Support output directory and filename templating
 
 - [ ] 7.0 Testing
   - [ ] 7.1 Add unit tests for text cleaning and splitting functions
