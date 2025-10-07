@@ -8,7 +8,6 @@ import threading
 import unicodedata
 from functools import lru_cache
 from multiprocessing import Pool, cpu_count
-import math
 
 @lru_cache(maxsize=1)
 def get_available_voices():
