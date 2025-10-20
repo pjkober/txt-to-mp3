@@ -35,9 +35,9 @@
   - [x] 6.4 Support output directory and filename templating
 
 - [ ] 7.0 Testing
-  - [ ] 7.1 Add unit tests for text cleaning and splitting functions
-  - [ ] 7.2 Add tests for error handling and exit codes
-  - [ ] 7.3 Mock external commands ONLY in test env; verify command args
+  - [x] 7.1 Add unit tests for text cleaning and splitting functions
+  - [x] 7.2 Add tests for error handling and exit codes
+  - [x] 7.3 Mock external commands ONLY in test env; verify command args
   - [ ] 7.4 Ensure tests are isolated and order-independent; target ≥80% coverage
 
 - [ ] 8.0 Security and Input Sanitization
