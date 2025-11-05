@@ -21,7 +21,7 @@ def test_general_process_creates_mp3(tmp_path: Path):
     """
 
     repo = Path(__file__).resolve().parents[1]
-    input_file = repo / "test" / "TXT_299KB-forTest.txt"
+    input_file = repo / "test" / "TeXTforTest_299KB.txt"
     assert input_file.exists(), f"Test input file not found: {input_file}"
 
     out_dir = repo / "test" / "tmp-mp3"
