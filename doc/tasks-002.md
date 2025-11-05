@@ -1,0 +1,57 @@
+# Tasks for Adding Essential Tests
+
+## Analysis of Current Test Coverage
+Current coverage: 59% (need to focus on critical functionality that isn't tested yet)
+
+## Tasks for New Tests
+
+### 1. File Size Threshold Tests
+- [ ] Test splitting decision based on file size threshold (200KB)
+  - Test files just below threshold (e.g., 199KB)
+  - Test files just above threshold (e.g., 201KB)
+  - Verify correct mode selection (sequential vs parallel)
+
+### 2. Split Size Configuration Tests
+- [ ] Test custom split size via `--split` parameter
+  - Test valid split size formats (e.g., "80k", "150k")
+  - Test invalid split size formats (e.g., "80", "80m")
+  - Verify actual file splitting respects the configured size
+
+### 3. Parallel Processing Tests
+- [ ] Test chunk distribution in parallel processing
+  - Verify chunk sizes are approximately equal
+  - Verify total number of chunks matches expectation
+  - Test with various file sizes and split configurations
+
+### 4. Error Handling and Edge Cases
+- [ ] Test error scenarios in parallel processing
+  - Test handling of file read errors during splitting
+  - Test recovery from partial chunk processing failures
+  - Test behavior with empty or malformed input files
+
+### 5. Configuration Validation Tests
+- [ ] Test argument parsing and validation
+  - Test split size parameter validation
+  - Test language/voice parameter validation
+  - Test output directory parameter validation
+
+### 6. Performance Related Tests
+- [ ] Test processing time measurement
+  - Verify timing calculations in format_time_duration
+  - Test performance stats calculations
+  - Test progress monitoring accuracy
+
+## Priority Order
+1. Split Size Configuration Tests (Most critical for new functionality)
+2. File Size Threshold Tests (Core decision logic)
+3. Parallel Processing Tests (Critical for large files)
+4. Error Handling Tests (Important for reliability)
+5. Configuration Validation Tests (User input safety)
+6. Performance Tests (Nice to have, but not critical)
+
+## Notes
+- Focus on testing business logic rather than implementation details
+- Use parameterized tests where possible to test multiple scenarios
+- Add tests only for critical paths and error conditions
+- Skip testing of debug/logging functionality unless critical
+- Ensure test files are of appropriate sizes to trigger different behaviors
