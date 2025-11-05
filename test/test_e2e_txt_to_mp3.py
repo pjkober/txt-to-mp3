@@ -3,6 +3,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+import pytest
 
 
 def _make_executable(path: Path) -> None:
@@ -10,18 +11,23 @@ def _make_executable(path: Path) -> None:
     path.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def test_general_process_creates_mp3(tmp_path: Path):
-    """End-to-end run: invoke txt_to_mp3.py on the provided test file.
+@pytest.mark.parametrize("test_file", ["TeXTforTest_012KB.txt", "TeXTforTest_299KB.txt"])
+def test_general_process_creates_mp3(tmp_path: Path, test_file: str):
+    """End-to-end run: invoke txt_to_mp3.py on the provided test files.
 
     This test creates fake `say` and `afconvert` executables in a temporary
     bin directory and prepends it to PATH so the script will execute them
     instead of the system binaries. It removes older MP3 files from
     `test/tmp-mp3/` before running and asserts that at least one MP3 is
     created and non-empty.
+
+    Args:
+        tmp_path: Pytest fixture providing temporary directory
+        test_file: Name of the test file to process
     """
 
     repo = Path(__file__).resolve().parents[1]
-    input_file = repo / "test" / "TeXTforTest_299KB.txt"
+    input_file = repo / "test" / test_file
     assert input_file.exists(), f"Test input file not found: {input_file}"
 
     out_dir = repo / "test" / "tmp-mp3"
@@ -74,11 +80,21 @@ exit 0
     af_script.write_text(
         """#!/bin/sh
 # last argument is the output file
-out="$@"
-out="${out##* }"
+while [ $# -gt 1 ]; do
+    if [ "$1" = "-d" ]; then
+        codec="$2"
+        shift 2
+    elif [ "$1" = "-f" ]; then
+        format="$2"
+        shift 2
+    else
+        shift
+    fi
+done
+out="$1"
 if [ -n "$out" ]; then
-  mkdir -p "$(dirname \"$out\")"
-  printf 'MP3DATA' > "$out"
+    mkdir -p "$(dirname "$out")"
+    printf 'MP3DATA' > "$out"
 fi
 exit 0
 """
