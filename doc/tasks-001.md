@@ -1,11 +1,15 @@
 ## Additional Improvement Tasks
 
-- [ ] 11.0 Code Organization and Constants
-  - [ ] 11.1 Extract configuration constants to top of file
-    - [ ] Define `FILE_SIZE_THRESHOLDS`
-    - [ ] Define `DEFAULT_CHUNK_COUNTS`
-    - [ ] Define `TEMP_DIR_PREFIX`
-    - [ ] Define logging format constants
+- [x] 11.0 Code Organization and Constants
+  - [x] 11.1 Extract configuration constants to top of file
+    - [x] Define `FILE_SIZE_THRESHOLDS`
+    - [x] Define `DEFAULT_CHUNK_COUNTS`
+    - [x] Define `TEMP_DIR_PREFIX`
+    - [x] Define logging format constants
+  - [x] 11.2 Replace hardcoded occurrences with constants
+    - [x] Replace literal `200` and `500` file-size checks with `FILE_SIZE_THRESHOLDS`
+    - [x] Replace hardcoded chunk counts with `DEFAULT_CHUNK_COUNTS`
+    - [x] Use `TEMP_DIR_PREFIX` for temporary directory names
 
 - [ ] 12.0 Exception Hierarchy
   - [ ] 12.1 Create base exception class `TextToMP3Error`

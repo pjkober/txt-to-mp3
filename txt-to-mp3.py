@@ -15,6 +15,28 @@ from multiprocessing import Pool, cpu_count
 from typing import Any, Dict, List, Tuple, Optional
 
 
+# Configuration constants
+# These are extracted configuration values used across the module. Keep
+# them near the top so they are easy to find and adjust.
+FILE_SIZE_THRESHOLDS = {
+    "SMALL_KB": 200,  # files smaller than this are treated as small (KB)
+    "MEDIUM_KB": 500,  # medium threshold (KB)
+}
+
+DEFAULT_CHUNK_COUNTS = {
+    "SMALL": 5,
+    "LARGE": 10,
+}
+
+TEMP_DIR_PREFIX = "__tmp_txt_to_mp3"
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+# Default timeout (seconds) for calling external commands like `say`/`afconvert`.
+EXTERNAL_CMD_TIMEOUT = 30
+
+
 # Logging setup
 def setup_logging(debug: bool) -> None:
     """Configures logging with timestamp and level."""
@@ -698,7 +720,7 @@ def txt_to_mp3_parallel(
         file_size_kb = len(original_text) / 1024
 
         # Określ liczbę części
-        if force_parts == 1 or file_size_kb < 200 and not force_parts:
+        if force_parts == 1 or file_size_kb < FILE_SIZE_THRESHOLDS["SMALL_KB"] and not force_parts:
             print(f"File size: {file_size_kb:.1f} KB - using sequential processing")
             return txt_to_mp3_sequential(
                 input_file,
@@ -708,11 +730,13 @@ def txt_to_mp3_parallel(
                 backoff_seconds=backoff_seconds,
                 output_dir=output_dir,
             )
-        elif (file_size_kb < 500 and not force_parts) or (force_parts and force_parts <= 5):
-            num_parts = force_parts if force_parts else 5
+        elif (file_size_kb < FILE_SIZE_THRESHOLDS["MEDIUM_KB"] and not force_parts) or (
+            force_parts and force_parts <= 5
+        ):
+            num_parts = force_parts if force_parts else DEFAULT_CHUNK_COUNTS["SMALL"]
             print(f"File size: {file_size_kb:.1f} KB - splitting into {num_parts} parts")
         else:
-            num_parts = force_parts if force_parts else 10
+            num_parts = force_parts if force_parts else DEFAULT_CHUNK_COUNTS["LARGE"]
             print(f"File size: {file_size_kb:.1f} KB - splitting into {num_parts} parts")
 
         # Wyczyść tekst
@@ -733,11 +757,11 @@ def txt_to_mp3_parallel(
         for i, chunk in enumerate(text_chunks):
             print(f"  Chunk {i}: {len(chunk)} characters")
 
-        # Przygotuj argumenty dla procesów
-        base_name = os.path.splitext(os.path.basename(input_file))[0]
-        temp_dir = f"__temp_parallel_{datetime.datetime.now().strftime('%H-%M-%S')}"
-        os.makedirs(temp_dir, exist_ok=True)
-        os.makedirs(output_dir, exist_ok=True)
+            # Przygotuj argumenty dla procesów
+            base_name = os.path.splitext(os.path.basename(input_file))[0]
+            temp_dir = f"{TEMP_DIR_PREFIX}_{datetime.datetime.now().strftime('%H-%M-%S')}"
+            os.makedirs(temp_dir, exist_ok=True)
+            os.makedirs(output_dir, exist_ok=True)
 
         process_args = []
         for i, chunk in enumerate(text_chunks):
