@@ -2,12 +2,12 @@
 
 - [x] 1.0 Code Quality and Style (PEP 8, formatting, lint)
   - [x] 1.1 Add Black/Flake8 config and formatting script in `README.md`
-  - [x] 1.2 Ensure `txt-to-mp3.py` passes Flake8 with zero errors
+  - [x] 1.2 Ensure `txt_to_mp3.py` passes Flake8 with zero errors
   - [x] 1.3 Add pre-commit hook config for Black/Flake8
   - [x] 1.4 Enforce max line length and no unused imports
 
 - [x] 2.0 Typing and Public API Docstrings
-  - [x] 2.1 Add type hints to all public functions in `txt-to-mp3.py`
+  - [x] 2.1 Add type hints to all public functions in `txt_to_mp3.py`
   - [x] 2.2 Add Google/NumPy-style docstrings to public functions/classes
   - [x] 2.3 Add `mypy` config and ensure `mypy` passes
 

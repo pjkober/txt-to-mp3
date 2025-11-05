@@ -11,7 +11,7 @@ def _make_executable(path: Path) -> None:
 
 
 def test_general_process_creates_mp3(tmp_path: Path):
-    """End-to-end run: invoke txt-to-mp3.py on the provided test file.
+    """End-to-end run: invoke txt_to_mp3.py on the provided test file.
 
     This test creates fake `say` and `afconvert` executables in a temporary
     bin directory and prepends it to PATH so the script will execute them
@@ -91,7 +91,7 @@ exit 0
     # Run the script using the same Python interpreter
     cmd = [
         sys.executable,
-        str(repo / "txt-to-mp3.py"),
+        str(repo / "txt_to_mp3.py"),
         str(input_file),
         "Zosia (Enhanced)",
         "--output-dir",
