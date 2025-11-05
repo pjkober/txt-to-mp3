@@ -11,42 +11,42 @@
     - [x] Replace hardcoded chunk counts with `DEFAULT_CHUNK_COUNTS`
     - [x] Use `TEMP_DIR_PREFIX` for temporary directory names
 
-- [ ] 12.0 Exception Hierarchy
-  - [ ] 12.1 Create base exception class `TextToMP3Error`
-  - [ ] 12.2 Implement `ConversionError` for processing failures
-  - [ ] 12.3 Implement `EnvironmentError` for system-related issues
-  - [ ] 12.4 Update error handling to use new exception hierarchy
+- [x] 12.0 Exception Hierarchy
+  - [x] 12.1 Create base exception class `TextToMP3Error`
+  - [x] 12.2 Implement `ConversionError` for processing failures
+  - [x] 12.3 Implement `EnvironmentError` for system-related issues
+  - [x] 12.4 Update error handling to use new exception hierarchy
 
-- [ ] 13.0 Core Converter Class Implementation
-  - [ ] 13.1 Create `TextToMP3Converter` class
-    - [ ] Implement constructor with input validation
-    - [ ] Add voice/language setup method
-    - [ ] Add main conversion orchestration method
-  - [ ] 13.2 Refactor existing conversion logic into class methods
-  - [ ] 13.3 Add configuration validation in constructor
+- [x] 13.0 Core Converter Class Implementation
+  - [x] 13.1 Create `TextToMP3Converter` class
+    - [x] Implement constructor with input validation
+    - [x] Add voice/language setup method
+    - [x] Add main conversion orchestration method
+  - [x] 13.2 Refactor existing conversion logic into class methods
+  - [x] 13.3 Add configuration validation in constructor
 
-- [ ] 14.0 Resource Management
-  - [ ] 14.1 Implement `TempFileManager` context manager
-    - [ ] Add temporary file creation method
-    - [ ] Implement cleanup in `__exit__`
-    - [ ] Add directory handling
-  - [ ] 14.2 Replace existing temporary file handling
-  - [ ] 14.3 Add error handling for resource cleanup
+- [x] 14.0 Resource Management
+  - [x] 14.1 Implement `TempFileManager` context manager
+    - [x] Add temporary file creation method
+    - [x] Implement cleanup in `__exit__`
+    - [x] Add directory handling
+  - [x] 14.2 Replace existing temporary file handling
+  - [x] 14.3 Add error handling for resource cleanup
 
-- [ ] 15.0 Progress Monitoring
-  - [ ] 15.1 Create `ProgressMonitor` context manager
-    - [ ] Implement thread-safe progress tracking
-    - [ ] Add graceful thread termination
-  - [ ] 15.2 Update progress display logic
-  - [ ] 15.3 Add error handling for progress monitoring
+- [x] 15.0 Progress Monitoring
+  - [x] 15.1 Create `ProgressMonitor` context manager
+    - [x] Implement thread-safe progress tracking
+    - [x] Add graceful thread termination
+  - [x] 15.2 Update progress display logic
+  - [x] 15.3 Add error handling for progress monitoring
 
-- [ ] 16.0 Enhanced Validation
-  - [ ] 16.1 Implement comprehensive environment validation
-    - [ ] OS check
-    - [ ] Required binaries check
-    - [ ] Permissions check
-  - [ ] 16.2 Add input file validation
-  - [ ] 16.3 Add voice/language validation
+- [x] 16.0 Enhanced Validation
+  - [x] 16.1 Implement comprehensive environment validation
+    - [x] OS check
+    - [x] Required binaries check
+    - [x] Permissions check
+  - [x] 16.2 Add input file validation
+  - [x] 16.3 Add voice/language validation
 
 - [ ] 17.0 Main Function Refactoring
   - [ ] 17.1 Restructure main function for clarity

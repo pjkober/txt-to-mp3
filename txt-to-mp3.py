@@ -15,6 +15,25 @@ from multiprocessing import Pool, cpu_count
 from typing import Any, Dict, List, Tuple, Optional
 
 
+# Custom Exception Classes
+class TextToMP3Error(Exception):
+    """Base exception class for txt-to-mp3 operations."""
+
+    pass
+
+
+class ConversionError(TextToMP3Error):
+    """Raised when text-to-speech or audio conversion fails."""
+
+    pass
+
+
+class EnvironmentError(TextToMP3Error):
+    """Raised when system environment requirements are not met."""
+
+    pass
+
+
 # Configuration constants
 # These are extracted configuration values used across the module. Keep
 # them near the top so they are easy to find and adjust.
@@ -35,6 +54,257 @@ LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 # Default timeout (seconds) for calling external commands like `say`/`afconvert`.
 EXTERNAL_CMD_TIMEOUT = 30
+
+
+class TextToMP3Converter:
+    """Main class for handling text to MP3 conversion."""
+
+    def __init__(
+        self,
+        input_file: str,
+        voice: str,
+        output_dir: str = ".",
+        language: str = "pl_PL",
+        timeout: float = EXTERNAL_CMD_TIMEOUT,
+        retries: int = 3,
+        backoff: float = 1.0,
+        debug: bool = False,
+    ) -> None:
+        """Initialize the converter with configuration.
+
+        Args:
+            input_file: Path to input text file
+            voice: Voice name to use (e.g., "Zosia (Enhanced)")
+            output_dir: Directory for MP3 output files
+            language: Language code (default: pl_PL)
+            timeout: Command execution timeout in seconds
+            retries: Number of retries for failed commands
+            backoff: Backoff multiplier between retries
+            debug: Enable debug logging
+
+        Raises:
+            EnvironmentError: If system requirements not met
+            ValueError: If parameters are invalid
+        """
+        self.input_file = os.path.abspath(input_file)
+        self.voice = voice
+        self.output_dir = os.path.abspath(output_dir)
+        self.language = language
+        self.timeout = timeout
+        self.retries = retries
+        self.backoff = backoff
+        self.debug = debug
+
+        self._validate_environment()
+        self._validate_input()
+
+        self.logger = logging.getLogger(__name__)
+        setup_logging(debug)
+
+        # Create output directory if it doesn't exist
+        os.makedirs(self.output_dir, exist_ok=True)
+
+    def _validate_environment(self) -> None:
+        """Validate system requirements.
+
+        Raises:
+            EnvironmentError: If any system requirement is not met
+        """
+        # OS Check
+        if platform.system() != "Darwin":
+            raise EnvironmentError("This script requires macOS")
+
+        # Required binaries check
+        for cmd in ["say", "afconvert"]:
+            if not shutil.which(cmd):
+                raise EnvironmentError(f"Required command '{cmd}' not found")
+
+        # Directory permissions check
+        try:
+            test_file = os.path.join(self.output_dir, ".permission_test")
+            os.makedirs(self.output_dir, exist_ok=True)
+            with open(test_file, "w") as f:
+                f.write("")
+            os.unlink(test_file)
+        except (OSError, IOError) as e:
+            raise EnvironmentError(f"Output directory not writable: {e}")
+
+    def _validate_input(self) -> None:
+        """Validate input parameters and files.
+
+        Raises:
+            ValueError: If any parameter is invalid
+            EnvironmentError: If input file is not readable
+        """
+        # Input file validation
+        if not os.path.exists(self.input_file):
+            raise ValueError(f"Input file not found: {self.input_file}")
+
+        if not os.path.isfile(self.input_file):
+            raise ValueError(f"Not a regular file: {self.input_file}")
+
+        try:
+            with open(self.input_file, "r", encoding="utf-8") as f:
+                # Try reading first line to verify file is readable
+                f.readline()
+        except (OSError, IOError) as e:
+            raise EnvironmentError(f"Input file not readable: {e}")
+        except UnicodeDecodeError as e:
+            raise ValueError(f"Input file not valid UTF-8: {e}")
+
+        # File size validation
+        file_size_kb = os.path.getsize(self.input_file) / 1024
+        if file_size_kb == 0:
+            raise ValueError("Input file is empty")
+
+        # Parameter validation
+        if not isinstance(self.timeout, (int, float)) or self.timeout <= 0:
+            raise ValueError("Timeout must be a positive number")
+
+        if not isinstance(self.retries, int) or self.retries < 0:
+            raise ValueError("Retries must be a non-negative integer")
+
+        if not isinstance(self.backoff, (int, float)) or self.backoff <= 0:
+            raise ValueError("Backoff must be a positive number")
+
+        # Voice validation
+        try:
+            result = subprocess.run(
+                ["say", "-v", "?"],
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+                check=True,
+            )
+            voices = result.stdout.splitlines()
+            matching_voices = [v for v in voices if v.startswith(self.voice)]
+
+            if not matching_voices:
+                raise ValueError(f"Voice '{self.voice}' not found")
+
+            # Validate language if specified
+            if self.language:
+                if not any(self.language in v for v in matching_voices):
+                    raise ValueError(f"Voice '{self.voice}' does not support language '{self.language}'")
+        except subprocess.TimeoutExpired:
+            raise EnvironmentError("Voice validation timed out")
+        except subprocess.CalledProcessError as e:
+            raise EnvironmentError(f"Voice validation failed: {e}")
+
+    def convert(self) -> None:
+        """Perform the text to MP3 conversion."""
+        try:
+            # Process will be implemented in next commit
+            pass
+        except Exception as e:
+            raise ConversionError(f"Conversion failed: {str(e)}") from e
+
+
+class ProgressMonitor:
+    """Thread-safe progress monitoring context manager."""
+
+    def __init__(self, description: str, interval: float = 0.5) -> None:
+        """Initialize progress monitor.
+
+        Args:
+            description: Description of the monitored operation
+            interval: Update interval in seconds
+        """
+        self.description = description
+        self.interval = interval
+        self.stop_event = threading.Event()
+        self.thread = None
+        self.start_time = None
+        self.logger = logging.getLogger(__name__)
+
+    def __enter__(self) -> threading.Event:
+        """Start progress monitoring thread.
+
+        Returns:
+            Event to signal thread termination
+        """
+        self.start_time = time.time()
+        self.thread = threading.Thread(target=self._progress_loop)
+        self.thread.daemon = True
+        self.thread.start()
+        return self.stop_event
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Stop progress monitoring thread."""
+        if self.thread and self.thread.is_alive():
+            self.stop_event.set()
+            self.thread.join(timeout=1.0)
+            if self.thread.is_alive():
+                self.logger.warning("Progress monitor thread did not terminate gracefully")
+
+    def _progress_loop(self) -> None:
+        """Main progress monitoring loop."""
+        try:
+            while not self.stop_event.is_set():
+                elapsed = time.time() - self.start_time
+                print(f"  {self.description} (elapsed: {elapsed:.1f}s)...")
+                self.stop_event.wait(self.interval)
+        except Exception as e:
+            self.logger.error(f"Progress monitor error: {e}")
+            self.stop_event.set()
+
+
+class TempFileManager:
+    """Context manager for temporary file and directory management."""
+
+    def __init__(self, prefix: str = TEMP_DIR_PREFIX) -> None:
+        """Initialize the temp file manager.
+
+        Args:
+            prefix: Prefix for temporary directory name
+        """
+        self.prefix = prefix
+        self.temp_dir = None
+        self.temp_files = []
+        self.logger = logging.getLogger(__name__)
+
+    def __enter__(self) -> "TempFileManager":
+        """Create temporary directory."""
+        self.temp_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{self.prefix}_{int(time.time())}")
+        os.makedirs(self.temp_dir, exist_ok=True)
+        self.logger.debug(f"Created temporary directory: {self.temp_dir}")
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Clean up temporary files and directory."""
+        for file_path in self.temp_files:
+            try:
+                if os.path.exists(file_path):
+                    os.unlink(file_path)
+                    self.logger.debug(f"Removed temporary file: {file_path}")
+            except OSError as e:
+                self.logger.warning(f"Failed to remove temporary file {file_path}: {e}")
+
+        if self.temp_dir and os.path.exists(self.temp_dir):
+            try:
+                shutil.rmtree(self.temp_dir)
+                self.logger.debug(f"Removed temporary directory: {self.temp_dir}")
+            except OSError as e:
+                self.logger.warning(f"Failed to remove temporary directory {self.temp_dir}: {e}")
+
+    def create_temp_file(self, suffix: str = "") -> str:
+        """Create a temporary file and track it for cleanup.
+
+        Args:
+            suffix: Optional suffix for the filename
+
+        Returns:
+            Path to the temporary file
+
+        Raises:
+            EnvironmentError: If temp directory not initialized
+        """
+        if not self.temp_dir:
+            raise EnvironmentError("Temporary directory not initialized")
+
+        temp_path = os.path.join(self.temp_dir, f"temp_{len(self.temp_files)}_{int(time.time())}{suffix}")
+        self.temp_files.append(temp_path)
+        return temp_path
 
 
 # Logging setup
