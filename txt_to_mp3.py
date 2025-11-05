@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Tuple, Optional
 
 # Custom Exception Classes
 class TextToMP3Error(Exception):
-    """Base exception class for txt-to-mp3 operations."""
+    """Base exception class for txt_to_mp3 operations."""
 
     pass
 
@@ -194,10 +194,38 @@ class TextToMP3Converter:
     def convert(self) -> None:
         """Perform the text to MP3 conversion."""
         try:
-            # Process will be implemented in next commit
-            pass
-        except Exception as e:
-            raise ConversionError(f"Conversion failed: {str(e)}") from e
+            # Use existing module-level sequential function for now
+            timeout_seconds = self.timeout if self.timeout and self.timeout > 0 else 0
+            txt_to_mp3_sequential(
+                self.input_file,
+                self.voice,
+                timeout_seconds=timeout_seconds,
+                retries=self.retries,
+                backoff_seconds=self.backoff,
+                output_dir=self.output_dir,
+            )
+        except Exception as exc:  # noqa: BLE001 - wrap generic exceptions
+            raise ConversionError(f"Conversion failed: {exc}") from exc
+
+    def convert_parallel(self, num_chunks: Optional[int] = None) -> None:
+        """Run the parallel conversion path using the module-level function.
+
+        Args:
+            num_chunks: Optional number of chunks to force in parallel mode
+        """
+        try:
+            timeout_seconds = self.timeout if self.timeout and self.timeout > 0 else 0
+            txt_to_mp3_parallel(
+                self.input_file,
+                self.voice,
+                timeout_seconds=timeout_seconds,
+                retries=self.retries,
+                backoff_seconds=self.backoff,
+                force_parts=num_chunks,
+                output_dir=self.output_dir,
+            )
+        except Exception as exc:
+            raise ConversionError(f"Parallel conversion failed: {exc}") from exc
 
 
 class ProgressMonitor:
@@ -1183,7 +1211,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def main() -> None:
-    """Main entry point for the txt-to-mp3 converter.
+    """Main entry point for the txt_to_mp3 converter.
 
     This function:
     1. Parses and validates command line arguments
@@ -1198,7 +1226,7 @@ def main() -> None:
         # Setup environment
         setup_logging(args.debug)
         logger = logging.getLogger(__name__)
-        logger.debug("Starting txt-to-mp3 conversion")
+        logger.debug("Starting txt_to_mp3 conversion")
 
         # Create and configure converter
         converter = TextToMP3Converter(

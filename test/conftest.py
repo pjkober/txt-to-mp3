@@ -1,4 +1,4 @@
-"""Pytest configuration for txt-to-mp3 tests."""
+"""Pytest configuration for txt_to_mp3 tests."""
 
 import os
 import sys

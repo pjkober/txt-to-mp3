@@ -1,4 +1,4 @@
-# txt-to-mp3
+# txt_to_mp3
 
 A Python tool for converting text files to MP3 audio files using macOS text-to-speech capabilities.
 

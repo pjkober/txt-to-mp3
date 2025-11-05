@@ -1,1 +1,1 @@
-"""txt-to-mp3 package initialization."""
+"""txt_to_mp3 package initialization."""
