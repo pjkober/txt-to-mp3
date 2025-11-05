@@ -53,7 +53,7 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 # Default timeout (seconds) for calling external commands like `say`/`afconvert`.
-EXTERNAL_CMD_TIMEOUT = 30
+EXTERNAL_CMD_TIMEOUT = 0  # 0 means no timeout
 
 
 class TextToMP3Converter:
@@ -158,8 +158,8 @@ class TextToMP3Converter:
             raise ValueError("Input file is empty")
 
         # Parameter validation
-        if not isinstance(self.timeout, (int, float)) or self.timeout <= 0:
-            raise ValueError("Timeout must be a positive number")
+        if not isinstance(self.timeout, (int, float)):
+            raise ValueError("Timeout must be a number")
 
         if not isinstance(self.retries, int) or self.retries < 0:
             raise ValueError("Retries must be a non-negative integer")
@@ -173,7 +173,7 @@ class TextToMP3Converter:
                 ["say", "-v", "?"],
                 capture_output=True,
                 text=True,
-                timeout=self.timeout,
+                timeout=None,  # No timeout for voice list
                 check=True,
             )
             voices = result.stdout.splitlines()
@@ -1182,8 +1182,8 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--timeout",
         type=float,
-        default=EXTERNAL_CMD_TIMEOUT,
-        help=f"Timeout in seconds for external commands (default: {EXTERNAL_CMD_TIMEOUT}s)",
+        default=0,
+        help="Timeout in seconds for external commands (0 means no timeout)",
     )
     parser.add_argument("--retries", type=int, default=3, help="Number of retries for external commands")
     parser.add_argument("--backoff", type=float, default=0.5, help="Initial backoff seconds between retries")
@@ -1198,8 +1198,6 @@ def parse_arguments() -> argparse.Namespace:
     args = parser.parse_args()
 
     # Validate numeric arguments
-    if args.timeout < 0:
-        parser.error("Timeout must be non-negative")
     if args.retries < 0:
         parser.error("Retries must be non-negative")
     if args.backoff < 0:
