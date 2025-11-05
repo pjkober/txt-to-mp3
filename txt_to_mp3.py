@@ -290,20 +290,31 @@ class TempFileManager:
     def create_temp_file(self, suffix: str = "") -> str:
         """Create a temporary file and track it for cleanup.
 
+        Creates an empty file in the temporary directory and returns its path.
+        The file will be automatically cleaned up when the context manager exits.
+
         Args:
-            suffix: Optional suffix for the filename
+            suffix: Optional suffix for the filename, e.g., '.txt' or '.mp3'
 
         Returns:
-            Path to the temporary file
+            Path to the created temporary file
 
         Raises:
-            EnvironmentError: If temp directory not initialized
+            EnvironmentError: If temp directory not initialized or file creation fails
         """
         if not self.temp_dir:
             raise EnvironmentError("Temporary directory not initialized")
 
         temp_path = os.path.join(self.temp_dir, f"temp_{len(self.temp_files)}_{int(time.time())}{suffix}")
+        try:
+            # Create empty file
+            with open(temp_path, "w"):
+                pass
+        except OSError as e:
+            raise EnvironmentError(f"Failed to create temporary file: {e}")
+
         self.temp_files.append(temp_path)
+        self.logger.debug(f"Created temporary file: {temp_path}")
         return temp_path
 
 
@@ -1122,7 +1133,15 @@ def txt_to_mp3_parallel(
                 pass
 
 
-def main() -> None:
+def parse_arguments() -> argparse.Namespace:
+    """Parse and validate command line arguments.
+
+    Returns:
+        Parsed command line arguments
+
+    Raises:
+        SystemExit: If argument validation fails
+    """
     parser = argparse.ArgumentParser(
         description="Convert text file to MP3 using macOS 'say' and 'afconvert'",
     )
@@ -1133,9 +1152,12 @@ def main() -> None:
         "--chunks", type=int, default=None, help="Force number of chunks in parallel mode (1 => sequential)"
     )
     parser.add_argument(
-        "--timeout", type=float, default=0, help="Timeout in seconds for external commands (0=disabled)"
+        "--timeout",
+        type=float,
+        default=EXTERNAL_CMD_TIMEOUT,
+        help=f"Timeout in seconds for external commands (default: {EXTERNAL_CMD_TIMEOUT}s)",
     )
-    parser.add_argument("--retries", type=int, default=0, help="Number of retries for external commands")
+    parser.add_argument("--retries", type=int, default=3, help="Number of retries for external commands")
     parser.add_argument("--backoff", type=float, default=0.5, help="Initial backoff seconds between retries")
     parser.add_argument("--output-dir", default=".", help="Output directory for MP3 files")
     parser.add_argument(
@@ -1147,30 +1169,74 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    setup_logging(args.debug)
-    ensure_environment_ready()
+    # Validate numeric arguments
+    if args.timeout < 0:
+        parser.error("Timeout must be non-negative")
+    if args.retries < 0:
+        parser.error("Retries must be non-negative")
+    if args.backoff < 0:
+        parser.error("Backoff must be positive")
+    if args.chunks is not None and args.chunks < 1:
+        parser.error("Chunks must be positive")
 
-    if args.mode == "sequential" or (args.chunks == 1):
-        txt_to_mp3_sequential(
-            args.input_file,
-            args.language_or_voice,
-            timeout_seconds=args.timeout,
-            retries=args.retries,
-            backoff_seconds=args.backoff,
+    return args
+
+
+def main() -> None:
+    """Main entry point for the txt-to-mp3 converter.
+
+    This function:
+    1. Parses and validates command line arguments
+    2. Sets up logging and environment
+    3. Creates and configures the converter
+    4. Handles the conversion process with proper error handling
+    """
+    try:
+        # Parse arguments
+        args = parse_arguments()
+
+        # Setup environment
+        setup_logging(args.debug)
+        logger = logging.getLogger(__name__)
+        logger.debug("Starting txt-to-mp3 conversion")
+
+        # Create and configure converter
+        converter = TextToMP3Converter(
+            input_file=args.input_file,
+            voice=args.language_or_voice,
             output_dir=args.output_dir,
-            filename_template=args.filename_template,
+            timeout=args.timeout,
+            retries=args.retries,
+            backoff=args.backoff,
+            debug=args.debug,
         )
+
+        # Determine processing mode
+        use_sequential = (
+            args.mode == "sequential"
+            or args.chunks == 1
+            or os.path.getsize(args.input_file) < FILE_SIZE_THRESHOLDS["SMALL_KB"] * 1024
+        )
+
+        if use_sequential:
+            logger.info("Using sequential processing mode")
+            converter.convert()
+        else:
+            logger.info("Using parallel processing mode")
+            force_parts = args.chunks if args.chunks and args.chunks > 0 else None
+            converter.convert_parallel(num_chunks=force_parts)
+
+    except KeyboardInterrupt:
+        logger.warning("Operation cancelled by user")
+        sys.exit(130)
+    except TextToMP3Error as e:
+        logger.error(str(e))
+        sys.exit(1)
+    except Exception:
+        logger.exception("Unexpected error occurred")
+        sys.exit(1)
     else:
-        force_parts = args.chunks if args.chunks and args.chunks > 0 else None
-        txt_to_mp3_parallel(
-            args.input_file,
-            args.language_or_voice,
-            timeout_seconds=args.timeout,
-            retries=args.retries,
-            backoff_seconds=args.backoff,
-            force_parts=force_parts,
-            output_dir=args.output_dir,
-        )
+        logger.info("Conversion completed successfully")
 
 
 if __name__ == "__main__":

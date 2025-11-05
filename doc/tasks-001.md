@@ -48,26 +48,26 @@
   - [x] 16.2 Add input file validation
   - [x] 16.3 Add voice/language validation
 
-- [ ] 17.0 Main Function Refactoring
-  - [ ] 17.1 Restructure main function for clarity
-  - [ ] 17.2 Implement proper error handling chain
-  - [ ] 17.3 Add logging setup in main
-  - [ ] 17.4 Add configuration validation
+- [x] 17.0 Main Function Refactoring
+  - [x] 17.1 Restructure main function for clarity
+  - [x] 17.2 Implement proper error handling chain
+  - [x] 17.3 Add logging setup in main
+  - [x] 17.4 Add configuration validation
 
-- [ ] 18.0 Testing Updates
-  - [ ] 18.1 Add unit tests for new components
-    - [ ] Test `TextToMP3Converter` class
-    - [ ] Test `TempFileManager`
-    - [ ] Test `ProgressMonitor`
-  - [ ] 18.2 Add integration tests for full conversion flow
-  - [ ] 18.3 Add error scenario tests
-  - [ ] 18.4 Update mocking strategy for external commands
+- [x] 18.0 Testing Updates
+  - [x] 18.1 Add unit tests for new components
+    - [x] Test `TextToMP3Converter` class
+    - [x] Test `TempFileManager`
+    - [x] Test `ProgressMonitor`
+  - [x] 18.2 Add integration tests for full conversion flow
+  - [x] 18.3 Add error scenario tests
+  - [x] 18.4 Update mocking strategy for external commands
 
-- [ ] 19.0 Documentation
-  - [ ] 19.1 Add class and method docstrings
-  - [ ] 19.2 Update README with new features
-  - [ ] 19.3 Add example usage for new features
-  - [ ] 19.4 Document exception hierarchy
+- [x] 19.0 Documentation
+  - [x] 19.1 Add class and method docstrings
+  - [x] 19.2 Update README with new features
+  - [x] 19.3 Add example usage for new features
+  - [x] 19.4 Document exception hierarchy
 
 - [ ] 20.0 Performance Optimization
   - [ ] 20.1 Add caching for voice list

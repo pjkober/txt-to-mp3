@@ -1,5 +1,16 @@
 # txt-to-mp3
-A Python script for creating .mp3 files from .txt file. Its splite
+
+A Python tool for converting text files to MP3 audio files using macOS text-to-speech capabilities.
+
+## Features
+
+- Convert text files to MP3 using macOS `say` and `afconvert`
+- Support for multiple languages and voices
+- Parallel processing for large files with smart chunk splitting
+- Real-time progress monitoring
+- Robust error handling with retries
+- Automatic temporary file cleanup
+- Comprehensive validation and error checks
 
 ## Formatting and Linting
 
