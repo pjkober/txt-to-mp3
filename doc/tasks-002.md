@@ -6,10 +6,11 @@ Current coverage: 59% (need to focus on critical functionality that isn't tested
 ## Tasks for New Tests
 
 ### 1. File Size Threshold Tests
-- [ ] Test splitting decision based on file size threshold (200KB)
+ - [x] Test splitting decision based on file size threshold (200KB)
   - Test files just below threshold (e.g., 199KB)
   - Test files just above threshold (e.g., 201KB)
   - Verify correct mode selection (sequential vs parallel)
+  - Status: implemented and verified locally (tests for threshold decision added; parser fixed). 2025-11-06
 
 ### 2. Split Size Configuration Tests
 - [ ] Test custom split size via `--split` parameter
