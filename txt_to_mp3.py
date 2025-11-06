@@ -39,12 +39,7 @@ class EnvironmentError(TextToMP3Error):
 # them near the top so they are easy to find and adjust.
 FILE_SIZE_THRESHOLDS = {
     "SMALL_KB": 200,  # files smaller than this are treated as small (KB)
-    "MEDIUM_KB": 500,  # medium threshold (KB)
-}
-
-DEFAULT_CHUNK_COUNTS = {
-    "SMALL": 5,
-    "LARGE": 10,
+    "DEFAULT_SPLIT_KB": 100,  # default split size for parallel processing (KB)
 }
 
 TEMP_DIR_PREFIX = "__tmp_txt_to_mp3"
@@ -207,11 +202,14 @@ class TextToMP3Converter:
         except Exception as exc:  # noqa: BLE001 - wrap generic exceptions
             raise ConversionError(f"Conversion failed: {exc}") from exc
 
-    def convert_parallel(self, num_chunks: Optional[int] = None) -> None:
+    def convert_parallel(
+        self, num_chunks: Optional[int] = None, split_kb: int = FILE_SIZE_THRESHOLDS["DEFAULT_SPLIT_KB"]
+    ) -> None:
         """Run the parallel conversion path using the module-level function.
 
         Args:
             num_chunks: Optional number of chunks to force in parallel mode
+            split_kb: Size of each split in KB
         """
         try:
             timeout_seconds = self.timeout if self.timeout and self.timeout > 0 else 0
@@ -223,6 +221,7 @@ class TextToMP3Converter:
                 backoff_seconds=self.backoff,
                 force_parts=num_chunks,
                 output_dir=self.output_dir,
+                split_kb=split_kb,
             )
         except Exception as exc:
             raise ConversionError(f"Parallel conversion failed: {exc}") from exc
@@ -516,37 +515,182 @@ def clean_text_for_say(text: str) -> str:
 
 
 def split_text_by_paragraphs(text: str, num_parts: int) -> List[str]:
-    """Dzieli tekst na num_parts części, preferując granice akapitów."""
+    """Splits text into num_parts parts, preserving paragraph boundaries where possible.
+
+    Each non-final part will end with exactly two newlines after trimming trailing whitespace.
+    Paragraphs are kept together where possible, but may be split to achieve target sizes.
+    The final part will end with exactly one newline.
+    """
     if num_parts <= 1:
-        return [text]
+        return [text.rstrip() + "\n"]  # Single part always ends with one newline
 
-    # Znajdź wszystkie pozycje podwójnych nowych linii (końce akapitów)
-    paragraph_ends = []
-    for i, char in enumerate(text):
-        if char == "\n":
-            # Sprawdź czy to koniec akapitu (podwójna nowa linia lub koniec tekstu)
-            if i + 1 < len(text) and text[i + 1] == "\n":
-                paragraph_ends.append(i + 2)  # Po podwójnej nowej linii
-            elif i == len(text) - 1:
-                paragraph_ends.append(i + 1)  # Koniec tekstu
+    # Normalize the input text first
+    text = text.strip()
 
-    # Jeśli nie ma wyraźnych akapitów, znajdź pojedyncze nowe linie
-    if not paragraph_ends:
-        paragraph_ends = [i + 1 for i, char in enumerate(text) if char == "\n"]
+    # Split text into paragraphs using double newlines as separators
+    raw_paragraphs = text.split("\n\n")
 
-    # Jeśli nadal nie ma podziałów, podziel na równe części na granicach słów
-    if not paragraph_ends:
-        words = text.split()
-        words_per_part = len(words) // num_parts
-        parts = []
-        for i in range(num_parts):
-            start_idx = i * words_per_part
-            end_idx = (i + 1) * words_per_part if i < num_parts - 1 else len(words)
-            parts.append(" ".join(words[start_idx:end_idx]))
-        return parts
+    # Clean up paragraphs and ensure proper spacing
+    paragraphs = [p.strip() for p in raw_paragraphs if p.strip()]
 
-    if not paragraph_ends:
-        return [text]
+    # Handle case with no paragraphs
+    if not paragraphs:
+        return [text.rstrip() + "\n"]
+
+    # Calculate target size for each part
+    total_bytes = sum(len(p.encode("utf-8")) for p in paragraphs)
+    target_bytes = total_bytes // num_parts
+
+    # Initialize parts
+    parts = []
+    current_part = []
+    current_bytes = 0
+
+    # Helper function to finalize a part with proper endings
+    def finalize_part(content: List[str], is_last: bool = False) -> str:
+        if not content:
+            return ""
+        text = "\n\n".join(content)
+        if is_last:
+            return text.rstrip() + "\n"  # Final part ends with single newline
+        return text.rstrip() + "\n\n"  # Other parts end with double newline
+
+    # Distribute paragraphs into parts
+    for para in paragraphs:
+        para_bytes = len(para.encode("utf-8"))
+
+        # Check if adding this paragraph would exceed target size
+        if current_bytes + para_bytes > target_bytes and current_part and len(parts) < num_parts - 1:
+            # Finalize current part and start new one
+            parts.append(finalize_part(current_part))
+            current_part = []
+            current_bytes = 0
+
+        current_part.append(para)
+        current_bytes += para_bytes
+
+    # Add any remaining content as the last part
+    if current_part:
+        parts.append(finalize_part(current_part, is_last=True))
+
+    # If we need more parts, split existing parts
+    while len(parts) < num_parts:
+        # Find largest part to split
+        largest_idx = max(range(len(parts)), key=lambda i: len(parts[i].encode("utf-8")))
+        content = parts[largest_idx]
+
+        # Split the content
+        content_parts = content.strip().split("\n\n")
+        if len(content_parts) == 1:
+            # No paragraph breaks, split at a sensible point
+            content = content_parts[0]
+            mid = len(content) // 2
+            # Try to split at sentence boundary near middle
+            split_pos = content.rfind(". ", 0, mid + 20)
+            if split_pos == -1:
+                split_pos = mid
+            else:
+                split_pos += 2  # Include the period and space
+
+            first_half = content[:split_pos].rstrip()
+            second_half = content[split_pos:].lstrip()
+        else:
+            # Split at paragraph boundary
+            mid = len(content_parts) // 2
+            first_half = "\n\n".join(content_parts[:mid])
+            second_half = "\n\n".join(content_parts[mid:])
+
+        # Create new parts with proper endings
+        is_last_part = largest_idx == len(parts) - 1
+        if is_last_part:
+            parts[largest_idx] = first_half.rstrip() + "\n\n"
+            parts.insert(largest_idx + 1, second_half.rstrip() + "\n")
+        else:
+            parts[largest_idx] = first_half.rstrip() + "\n\n"
+            parts.insert(largest_idx + 1, second_half.rstrip() + "\n\n")
+
+    # Final verification of endings
+    if len(parts) > 1:
+        # Ensure proper endings for all parts
+        for i in range(len(parts) - 1):
+            if not parts[i].endswith("\n\n"):
+                parts[i] = parts[i].rstrip() + "\n\n"
+        if not parts[-1].endswith("\n") or parts[-1].endswith("\n\n"):
+            parts[-1] = parts[-1].rstrip() + "\n"
+
+    return parts
+    current_start = 0
+
+    for i in range(num_parts - 1):  # Process all but last part
+        target_end = (i + 1) * target_bytes
+
+        # Find best paragraph break near target size
+        best_break = None
+        for brk in paragraph_breaks:
+            part_bytes = len(text[current_start:brk].encode("utf-8"))
+            if part_bytes >= target_bytes * 0.8:
+                best_break = brk
+                break
+
+        if not best_break:
+            # No good paragraph break found - find a place to break
+            # that doesn't split words
+            pos = current_start + target_bytes
+            while pos < len(text) and text[pos] != " " and text[pos] != "\n":
+                pos += 1
+            if pos >= len(text) - 1:
+                # Couldn't find a good break point - use exact size
+                pos = current_start + target_bytes
+            best_break = pos
+
+        # Add the part with proper ending
+        part = text[current_start:best_break].rstrip() + "\n\n"
+        parts.append(part)
+        current_start = best_break
+
+    # Add the last part (without trailing newlines)
+    parts.append(text[current_start:].rstrip())
+
+    # Check sizes and adjust if needed
+    sizes = [len(p.encode("utf-8")) for p in parts]
+    avg_size = sum(sizes) / len(sizes)
+    max_deviation = max(abs(s - avg_size) / avg_size for s in sizes)
+
+    # If sizes are too uneven, adjust the largest parts
+    if max_deviation > 0.2:  # 20% max deviation
+        while True:
+            sizes = [len(p.encode("utf-8")) for p in parts]
+            if max(abs(s - avg_size) / avg_size for s in sizes) <= 0.2:
+                break
+
+            # Find the largest and smallest parts
+            largest_idx = sizes.index(max(sizes))
+            smallest_idx = sizes.index(min(sizes))
+
+            if largest_idx == len(parts) - 1:
+                # If largest is last part, use second largest
+                sizes[largest_idx] = -1  # Temporarily mask it
+                largest_idx = sizes.index(max(sizes))
+
+            # Move some content from largest to smallest
+            large_part = parts[largest_idx].rstrip()
+            split_point = len(large_part) * 9 // 10  # Take 10% off the end
+
+            # Find a good break point (end of line)
+            while split_point > 0 and large_part[split_point] not in " \n":
+                split_point -= 1
+            if split_point == 0:
+                split_point = len(large_part) * 9 // 10  # Fall back to exact position
+
+            # Move the content
+            moved_text = large_part[split_point:].lstrip()
+            parts[largest_idx] = large_part[:split_point].rstrip() + "\n\n"
+            if smallest_idx == len(parts) - 1:
+                parts[smallest_idx] = (moved_text + "\n\n" + parts[smallest_idx].rstrip()).rstrip()
+            else:
+                parts[smallest_idx] = moved_text + "\n\n" + parts[smallest_idx]
+
+    return parts
 
     # Dodaj początek i koniec tekstu
     paragraph_ends = [0] + paragraph_ends
@@ -991,6 +1135,7 @@ def txt_to_mp3_parallel(
     backoff_seconds: float = 0.5,
     force_parts: Optional[int] = None,
     output_dir: str = ".",
+    split_kb: int = FILE_SIZE_THRESHOLDS["DEFAULT_SPLIT_KB"],
 ) -> None:
     """Równoległe przetwarzanie dla większych plików."""
     total_start_time = time.time()
@@ -1028,8 +1173,8 @@ def txt_to_mp3_parallel(
 
         file_size_kb = len(original_text) / 1024
 
-        # Określ liczbę części
-        if force_parts == 1 or file_size_kb < FILE_SIZE_THRESHOLDS["SMALL_KB"] and not force_parts:
+        # Określ czy używać sekwencyjnego przetwarzania
+        if file_size_kb < FILE_SIZE_THRESHOLDS["SMALL_KB"]:
             print(f"File size: {file_size_kb:.1f} KB - using sequential processing")
             return txt_to_mp3_sequential(
                 input_file,
@@ -1039,14 +1184,11 @@ def txt_to_mp3_parallel(
                 backoff_seconds=backoff_seconds,
                 output_dir=output_dir,
             )
-        elif (file_size_kb < FILE_SIZE_THRESHOLDS["MEDIUM_KB"] and not force_parts) or (
-            force_parts and force_parts <= 5
-        ):
-            num_parts = force_parts if force_parts else DEFAULT_CHUNK_COUNTS["SMALL"]
-            print(f"File size: {file_size_kb:.1f} KB - splitting into {num_parts} parts")
-        else:
-            num_parts = force_parts if force_parts else DEFAULT_CHUNK_COUNTS["LARGE"]
-            print(f"File size: {file_size_kb:.1f} KB - splitting into {num_parts} parts")
+
+        # Oblicz liczbę części na podstawie rozmiaru pliku i zadanego rozmiaru części
+        split_size = split_kb
+        num_parts = max(1, int(file_size_kb / split_size))
+        print(f"File size: {file_size_kb:.1f} KB - splitting into {num_parts} parts (approx. {split_size:.1f}KB each)")
 
         # Wyczyść tekst
         analysis_start = time.time()
@@ -1161,8 +1303,12 @@ def txt_to_mp3_parallel(
                 pass
 
 
-def parse_arguments() -> argparse.Namespace:
+def parse_arguments(argv=None) -> argparse.Namespace:
     """Parse and validate command line arguments.
+
+    Args:
+        argv: List of command line arguments (used for testing). If None, uses sys.argv[1:].
+              When using for testing, ensure it contains ONLY the arguments for this script.
 
     Returns:
         Parsed command line arguments
@@ -1171,14 +1317,13 @@ def parse_arguments() -> argparse.Namespace:
         SystemExit: If argument validation fails
     """
     parser = argparse.ArgumentParser(
+        prog="txt_to_mp3",  # Set explicit program name to avoid issues in tests
         description="Convert text file to MP3 using macOS 'say' and 'afconvert'",
     )
     parser.add_argument("input_file", help="Path to input .txt file")
     parser.add_argument("language_or_voice", help="Language code (e.g., EN) or voice name (e.g., Samantha)")
     parser.add_argument("--mode", choices=["auto", "sequential", "parallel"], default="auto", help="Processing mode")
-    parser.add_argument(
-        "--chunks", type=int, default=None, help="Force number of chunks in parallel mode (1 => sequential)"
-    )
+    parser.add_argument("--split", type=str, help="Split size for text files (e.g., 100k or 200k). Default is 100k.")
     parser.add_argument(
         "--timeout",
         type=float,
@@ -1195,17 +1340,43 @@ def parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     # Validate numeric arguments
     if args.retries < 0:
         parser.error("Retries must be non-negative")
     if args.backoff < 0:
         parser.error("Backoff must be positive")
-    if args.chunks is not None and args.chunks < 1:
-        parser.error("Chunks must be positive")
+
+    # Parse split size if provided
+    if args.split is not None:
+        if not args.split.lower().endswith("k"):
+            parser.error("Split size must be specified in KB with 'k' suffix (e.g., 100k)")
+        try:
+            args.split_kb = int(args.split.lower().rstrip("k"))
+            if args.split_kb < 1:
+                parser.error("Split size must be positive")
+        except ValueError:
+            parser.error("Invalid split size format. Must be a number followed by 'k' (e.g., 100k)")
+    else:
+        args.split_kb = FILE_SIZE_THRESHOLDS["DEFAULT_SPLIT_KB"]
 
     return args
+
+    # Parse split size if provided
+    if parsed_args.split is not None:
+        if not parsed_args.split.lower().endswith("k"):
+            parser.error("Split size must be specified in KB with 'k' suffix (e.g., 100k)")
+        try:
+            parsed_args.split_kb = int(parsed_args.split.lower().rstrip("k"))
+            if parsed_args.split_kb < 1:
+                parser.error("Split size must be positive")
+        except ValueError:
+            parser.error("Invalid split size format. Must be a number followed by 'k' (e.g., 100k)")
+    else:
+        parsed_args.split_kb = FILE_SIZE_THRESHOLDS["DEFAULT_SPLIT_KB"]
+
+    return parsed_args
 
 
 def main() -> None:
@@ -1217,6 +1388,7 @@ def main() -> None:
     3. Creates and configures the converter
     4. Handles the conversion process with proper error handling
     """
+    logger = None
     try:
         # Parse arguments
         args = parse_arguments()
@@ -1239,9 +1411,7 @@ def main() -> None:
 
         # Determine processing mode
         use_sequential = (
-            args.mode == "sequential"
-            or args.chunks == 1
-            or os.path.getsize(args.input_file) < FILE_SIZE_THRESHOLDS["SMALL_KB"] * 1024
+            args.mode == "sequential" or os.path.getsize(args.input_file) < FILE_SIZE_THRESHOLDS["SMALL_KB"] * 1024
         )
 
         if use_sequential:
@@ -1249,20 +1419,27 @@ def main() -> None:
             converter.convert()
         else:
             logger.info("Using parallel processing mode")
-            force_parts = args.chunks if args.chunks and args.chunks > 0 else None
-            converter.convert_parallel(num_chunks=force_parts)
+            converter.convert_parallel(split_kb=args.split_kb)
 
     except KeyboardInterrupt:
-        logger.warning("Operation cancelled by user")
+        if logger:
+            logger.warning("Operation cancelled by user")
         sys.exit(130)
     except TextToMP3Error as e:
-        logger.error(str(e))
+        if logger:
+            logger.error(str(e))
+        else:
+            print(f"Error: {str(e)}", file=sys.stderr)
         sys.exit(1)
-    except Exception:
-        logger.exception("Unexpected error occurred")
+    except Exception as e:
+        if logger:
+            logger.exception("Unexpected error occurred")
+        else:
+            print(f"Error: {str(e)}", file=sys.stderr)
         sys.exit(1)
     else:
-        logger.info("Conversion completed successfully")
+        if logger:
+            logger.info("Conversion completed successfully")
 
 
 if __name__ == "__main__":

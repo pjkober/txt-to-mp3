@@ -5,8 +5,8 @@ import importlib.util
 import pytest
 
 
-# Import module under test from hyphenated filename
-_MODULE_PATH = Path(__file__).resolve().parents[1] / "txt-to-mp3.py"
+# Import module under test
+_MODULE_PATH = Path(__file__).resolve().parents[1] / "txt_to_mp3.py"
 _SPEC = importlib.util.spec_from_file_location("txt_to_mp3", str(_MODULE_PATH))
 mod = importlib.util.module_from_spec(_SPEC)
 assert _SPEC is not None and _SPEC.loader is not None
