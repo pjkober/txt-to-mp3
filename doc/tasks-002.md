@@ -13,10 +13,11 @@ Current coverage: 59% (need to focus on critical functionality that isn't tested
   - Status: implemented and verified locally (tests for threshold decision added; parser fixed). 2025-11-06
 
 ### 2. Split Size Configuration Tests
-- [ ] Test custom split size via `--split` parameter
+- [x] Test custom split size via `--split` parameter
   - Test valid split size formats (e.g., "80k", "150k")
   - Test invalid split size formats (e.g., "80", "80m")
   - Verify actual file splitting respects the configured size
+  - Status: implemented and verified locally (parameterized tests added with edge cases). 2025-11-06
 
 ### 3. Parallel Processing Tests
 - [ ] Test chunk distribution in parallel processing
