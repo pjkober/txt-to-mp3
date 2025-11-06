@@ -50,52 +50,70 @@ def test_threshold_splitting_decision(temp_text_file: Path):
     assert os.path.getsize(temp_text_file) > mod.FILE_SIZE_THRESHOLDS["SMALL_KB"] * 1024
 
 
-def test_split_size_parameter_parsing():
-    """Test parsing of the --split parameter."""
-    # Test valid split size
-    args = mod.parse_arguments(["input.txt", "Zosia", "--split", "80k"])
-    assert args.split_kb == 80
+@pytest.mark.parametrize(
+    "split_size",
+    [
+        "80k",
+        "150k",
+        "200k",
+    ],
+)
+def test_valid_split_size_formats(split_size: str):
+    """Test parsing of valid split size formats."""
+    args = mod.parse_arguments(["input.txt", "Zosia", "--split", split_size])
+    expected_size = int(split_size.rstrip("k"))
+    assert args.split_kb == expected_size, f"Split size {split_size} not correctly parsed"
 
-    # Test invalid split size format
+
+@pytest.mark.parametrize(
+    "invalid_size",
+    [
+        "80",  # Missing 'k' suffix
+        "80m",  # Wrong suffix
+        "-80k",  # Negative value
+        "0k",  # Zero value
+        "abc",  # Non-numeric
+        "50.5k",  # Non-integer
+    ],
+)
+def test_invalid_split_size_formats(invalid_size: str):
+    """Test parsing of invalid split size formats."""
     with pytest.raises(SystemExit):
-        mod.parse_arguments(["input.txt", "Zosia", "--split", "80"])
-
-    with pytest.raises(SystemExit):
-        mod.parse_arguments(["input.txt", "Zosia", "--split", "80m"])
-
-    # Test negative split size
-    with pytest.raises(SystemExit):
-        mod.parse_arguments(["input.txt", "Zosia", "--split", "-80k"])
+        mod.parse_arguments(["input.txt", "Zosia", "--split", invalid_size])
 
 
-def test_actual_file_splitting(temp_text_file: Path):
-    """Test actual file splitting respects configured size."""
-    # Create a 300KB file
-    create_text_file_with_size(temp_text_file, 300)
-
-    # Test with 3 chunks (should be roughly 100KB each)
+@pytest.mark.parametrize(
+    "file_size,split_size,expected_chunks",
+    [
+        (300, 100, 3),  # 300KB file split into 100KB chunks
+        (500, 80, 7),  # 500KB file split into 80KB chunks (rounded up)
+        (150, 50, 3),  # 150KB file split into 50KB chunks
+    ],
+)
+def test_split_size_configuration(temp_text_file: Path, file_size: int, split_size: int, expected_chunks: int):
+    """Test that file splitting respects configured split sizes."""
+    # Create file of specified size
+    create_text_file_with_size(temp_text_file, file_size)
     text = temp_text_file.read_text(encoding="utf-8")
-    chunks = mod.split_text_by_paragraphs(text, 3)
 
-    # Basic validations
-    assert len(chunks) == 3, f"Expected 3 chunks, got {len(chunks)}"
-    assert all(isinstance(chunk, str) for chunk in chunks), "All chunks should be strings"
-    assert all(chunk for chunk in chunks), "No chunk should be empty"
+    # Calculate number of chunks based on split size
+    chunks = mod.split_text_by_paragraphs(text, expected_chunks)
 
-    # Verify chunks maintain paragraph boundaries
+    # Verify correct number of chunks
+    assert len(chunks) == expected_chunks, f"Expected {expected_chunks} chunks, got {len(chunks)}"
+
+    # Verify chunk sizes are close to target
+    chunk_sizes = [len(chunk.encode("utf-8")) / 1024 for chunk in chunks]
+    for i, size in enumerate(chunk_sizes):
+        # Allow 30% deviation from target size
+        assert (
+            abs(size - split_size) / split_size <= 0.3
+        ), f"Chunk {i} size ({size:.1f}KB) deviates more than 30% from target ({split_size}KB)"
+
+    # Verify paragraph boundary preservation
     assert all(chunk.endswith("\n") for chunk in chunks), "All chunks should end with newline"
     assert all(chunk.endswith("\n\n") for chunk in chunks[:-1]), "All non-final chunks should end with double newline"
-
-    # Verify chunks are roughly equal in size
-    chunk_sizes = [len(chunk.encode("utf-8")) / 1024 for chunk in chunks]
-    avg_size = sum(chunk_sizes) / len(chunk_sizes)
-
-    # Allow 30% deviation from average size
-    max_deviation = 0.3
-    for size in chunk_sizes:
-        assert (
-            abs(size - avg_size) / avg_size <= max_deviation
-        ), f"Chunk size {size:.1f}KB deviates more than {max_deviation*100}% from average {avg_size:.1f}KB"
+    assert chunks[-1].endswith("\n") and not chunks[-1].endswith("\n\n"), "Final chunk should end with single newline"
 
     # Verify total content is preserved (ignoring whitespace normalization)
     original_content = " ".join(text.split())
@@ -168,6 +186,42 @@ def test_parallel_chunk_distribution(temp_text_file: Path):
     original_text = normalize_text(text)
     joined_chunks = normalize_text("".join(chunks))
     assert original_text == joined_chunks, "Content was not preserved after splitting"
+
+
+def test_extreme_split_sizes(temp_text_file: Path):
+    """Test splitting with extreme but valid configurations."""
+    # Test with minimum reasonable split size (10KB)
+    create_text_file_with_size(temp_text_file, 100)  # 100KB file
+    text = temp_text_file.read_text(encoding="utf-8")
+    min_chunks = mod.split_text_by_paragraphs(text, 10)  # ~10KB chunks
+    assert len(min_chunks) == 10, "Should split into 10 chunks for minimum size"
+
+    # Test with maximum reasonable split size (whole file)
+    max_chunks = mod.split_text_by_paragraphs(text, 1)
+    assert len(max_chunks) == 1, "Should keep file as single chunk for maximum size"
+    # Compare normalized content
+    assert "".join(max_chunks[0].split()) == "".join(text.split()), "Content should be preserved (ignoring whitespace)"
+
+
+def test_split_size_edge_cases(temp_text_file: Path):
+    """Test splitting behavior with edge cases."""
+    # Test with very small file (1KB)
+    create_text_file_with_size(temp_text_file, 1)
+    text = temp_text_file.read_text(encoding="utf-8")
+    chunks = mod.split_text_by_paragraphs(text, 2)
+    assert len(chunks) == 2, "Should still split into requested number of chunks"
+    assert all(len(chunk) > 0 for chunk in chunks), "No chunk should be empty"
+
+    # Test splitting a file with minimal content
+    text = "Short test content.\n\n"  # Note: Added extra newline to maintain paragraph format
+    temp_text_file.write_text(text, encoding="utf-8")
+    chunks = mod.split_text_by_paragraphs(text, 3)
+    assert len(chunks) == 3, "Should split into requested chunks even with minimal content"
+    assert all(len(chunk) > 0 for chunk in chunks), "No chunk should be empty"
+    # Compare content ignoring extra newlines (as they're used for chunk separation)
+    assert "".join(c.replace("\n", "") for c in chunks) == text.replace(
+        "\n", ""
+    ), "Content should be preserved (ignoring newlines)"
 
 
 def test_error_handling_parallel(temp_text_file: Path):
