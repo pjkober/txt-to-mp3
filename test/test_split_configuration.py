@@ -43,11 +43,13 @@ def test_threshold_splitting_decision(temp_text_file: Path):
     create_text_file_with_size(temp_text_file, 199)
     mod.parse_arguments(["--mode", "auto", str(temp_text_file), "Zosia"])
     assert os.path.getsize(temp_text_file) < mod.FILE_SIZE_THRESHOLDS["SMALL_KB"] * 1024
-    
+
     # Test file just above threshold (201KB)
     create_text_file_with_size(temp_text_file, 201)
     mod.parse_arguments(["--mode", "auto", str(temp_text_file), "Zosia"])
     assert os.path.getsize(temp_text_file) > mod.FILE_SIZE_THRESHOLDS["SMALL_KB"] * 1024
+
+
 def test_split_size_parameter_parsing():
     """Test parsing of the --split parameter."""
     # Test valid split size
@@ -87,7 +89,6 @@ def test_actual_file_splitting(temp_text_file: Path):
     # Verify chunks are roughly equal in size
     chunk_sizes = [len(chunk.encode("utf-8")) / 1024 for chunk in chunks]
     avg_size = sum(chunk_sizes) / len(chunk_sizes)
-    target_size = len(text.encode("utf-8")) / (1024 * 3)  # Expected ~100KB per chunk
 
     # Allow 30% deviation from average size
     max_deviation = 0.3
@@ -145,7 +146,7 @@ def test_parallel_chunk_distribution(temp_text_file: Path):
             # Final chunk must end with exactly one newline
             assert chunk.endswith("\n") and not chunk.endswith(
                 "\n\n"
-            ), f"Final chunk should end with exactly one newline"
+            ), "Final chunk should end with exactly one newline"
 
         # Track chunk sizes for distribution check
         chunk_sizes.append(len(chunk.encode("utf-8")))
