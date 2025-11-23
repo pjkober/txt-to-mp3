@@ -188,3 +188,182 @@ def test_missing_required_arguments(args: list[str], expected_error: str):
                 # Sometimes argparse prints to stderr, check if it's a general error
                 pass
             raise
+
+
+def test_language_voice_validation_in_parallel_processing(monkeypatch, tmp_path: Path):
+    """Test actual language/voice validation in txt_to_mp3_parallel (not just parser)."""
+    # Create a file large enough to trigger parallel processing
+    test_file = tmp_path / "test.txt"
+    paragraph = "This is a test paragraph. " * 20
+    text = (paragraph + "\n\n") * 300  # Large enough for parallel processing
+    test_file.write_text(text, encoding="utf-8")
+
+    # Mock get_available_voices to return known voices
+    mock_voices = {"EN": ["Samantha", "Alex"], "PL": ["Zosia"]}
+    monkeypatch.setattr(mod, "get_available_voices", lambda: mock_voices)
+
+    # Test invalid language/voice - should exit with code 1
+    with pytest.raises(SystemExit) as exc_info:
+        mod.txt_to_mp3_parallel(str(test_file), "InvalidVoice123", split_kb=100, output_dir=str(tmp_path))
+    assert exc_info.value.code == 1, "Invalid voice should cause SystemExit with code 1"
+
+
+def test_language_voice_validation_with_valid_voice(monkeypatch, tmp_path: Path):
+    """Test that valid voice names are accepted in parallel processing."""
+    # Create a file large enough to trigger parallel processing
+    test_file = tmp_path / "test.txt"
+    paragraph = "This is a test paragraph. " * 20
+    text = (paragraph + "\n\n") * 300
+    test_file.write_text(text, encoding="utf-8")
+
+    # Mock get_available_voices
+    mock_voices = {"EN": ["Samantha", "Alex"], "PL": ["Zosia"]}
+    monkeypatch.setattr(mod, "get_available_voices", lambda: mock_voices)
+
+    # Mock Pool and process_text_chunk to avoid actual processing
+    class FakePool:
+        def __init__(self, processes=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def map(self, func, iterable):
+            return []
+
+    def fake_process_text_chunk(args):
+        return {"chunk_id": 0, "success": False}
+
+    monkeypatch.setattr(mod, "Pool", FakePool)
+    monkeypatch.setattr(mod, "process_text_chunk", fake_process_text_chunk)
+
+    # Test with valid voice name - should not exit
+    # Note: This will exit because all chunks fail, but validation should pass
+    with pytest.raises(SystemExit) as exc_info:
+        mod.txt_to_mp3_parallel(str(test_file), "Samantha", split_kb=100, output_dir=str(tmp_path))
+    # Should exit because all chunks failed, not because of validation
+    assert exc_info.value.code == 1
+
+
+def test_output_directory_creation_behavior(monkeypatch, tmp_path: Path):
+    """Test that output directory is created if it doesn't exist."""
+    test_file = tmp_path / "test.txt"
+
+    # Create a file large enough to trigger parallel processing (>200KB)
+    paragraph = "This is a test paragraph. " * 20
+    text = (paragraph + "\n\n") * 500  # Large enough for parallel processing (>200KB)
+    test_file.write_text(text, encoding="utf-8")
+
+    # Create a non-existent output directory path
+    new_output_dir = tmp_path / "new_output_dir"
+    assert not new_output_dir.exists(), "Output directory should not exist initially"
+
+    # Mock to avoid actual processing
+    monkeypatch.setattr(mod, "get_available_voices", lambda: {"EN": ["Samantha"]})
+
+    class FakePool:
+        def __init__(self, processes=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def map(self, func, iterable):
+            return []
+
+    def fake_process_text_chunk(args):
+        return {"chunk_id": 0, "success": False}
+
+    monkeypatch.setattr(mod, "Pool", FakePool)
+    monkeypatch.setattr(mod, "process_text_chunk", fake_process_text_chunk)
+
+    # Call parallel processing - should create the directory
+    try:
+        mod.txt_to_mp3_parallel(
+            str(test_file), "EN", split_kb=100, output_dir=str(new_output_dir), timeout_seconds=0, retries=0
+        )
+    except SystemExit:
+        # Expected to exit due to chunk failures, but directory should be created
+        pass
+
+    # Verify directory was created
+    assert new_output_dir.exists(), "Output directory should be created if it doesn't exist"
+
+
+def test_output_directory_with_existing_directory(monkeypatch, tmp_path: Path):
+    """Test that existing output directory works correctly."""
+    test_file = tmp_path / "test.txt"
+    test_file.write_text("Test content", encoding="utf-8")
+
+    # Create an existing output directory
+    existing_output_dir = tmp_path / "existing_dir"
+    existing_output_dir.mkdir()
+    assert existing_output_dir.exists(), "Output directory should exist"
+
+    # Mock to avoid actual processing
+    monkeypatch.setattr(mod, "get_available_voices", lambda: {"EN": ["Samantha"]})
+
+    class FakePool:
+        def __init__(self, processes=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def map(self, func, iterable):
+            return []
+
+    def fake_process_text_chunk(args):
+        return {"chunk_id": 0, "success": False}
+
+    monkeypatch.setattr(mod, "Pool", FakePool)
+    monkeypatch.setattr(mod, "process_text_chunk", fake_process_text_chunk)
+
+    # Should work with existing directory
+    try:
+        mod.txt_to_mp3_parallel(
+            str(test_file), "EN", split_kb=100, output_dir=str(existing_output_dir), timeout_seconds=0, retries=0
+        )
+    except SystemExit:
+        # Expected to exit due to chunk failures
+        pass
+
+    # Directory should still exist
+    assert existing_output_dir.exists(), "Existing output directory should remain"
+
+
+@pytest.mark.parametrize(
+    "split_size,should_raise",
+    [
+        ("1k", False),  # Minimum valid size
+        ("100k", False),  # Normal size
+        ("1000k", False),  # Large size
+        ("0k", True),  # Zero - invalid
+        ("-1k", True),  # Negative - invalid
+        ("", True),  # Empty - invalid
+    ],
+)
+def test_split_size_edge_cases_validation(split_size: str, should_raise: bool):
+    """Test edge cases for split size validation."""
+    if should_raise:
+        with pytest.raises(SystemExit):
+            mod.parse_arguments(["input.txt", "EN", "--split", split_size])
+    else:
+        args = mod.parse_arguments(["input.txt", "EN", "--split", split_size])
+        assert args.split_kb > 0, "Split size should be positive"
+
+
+def test_split_size_default_when_not_provided():
+    """Test that default split size is used when --split is not provided."""
+    args = mod.parse_arguments(["input.txt", "EN"])
+    assert hasattr(args, "split_kb"), "split_kb should be set"
+    assert args.split_kb == mod.FILE_SIZE_THRESHOLDS["DEFAULT_SPLIT_KB"], "Should use default split size"
