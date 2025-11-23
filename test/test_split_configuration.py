@@ -188,6 +188,110 @@ def test_parallel_chunk_distribution(temp_text_file: Path):
     assert original_text == joined_chunks, "Content was not preserved after splitting"
 
 
+@pytest.mark.parametrize(
+    "file_size_kb,split_kb",
+    [
+        (250, 100),  # 250KB file, 100KB split -> 2-3 chunks
+        (500, 100),  # 500KB file, 100KB split -> 5 chunks
+        (750, 150),  # 750KB file, 150KB split -> 5 chunks
+        (1000, 200),  # 1000KB file, 200KB split -> 5 chunks
+        (300, 80),  # 300KB file, 80KB split -> 3-4 chunks
+        (600, 120),  # 600KB file, 120KB split -> 5 chunks
+        (400, 50),  # 400KB file, 50KB split -> 8 chunks
+    ],
+)
+def test_parallel_chunk_distribution_various_configs(temp_text_file: Path, file_size_kb: int, split_kb: int):
+    """Test chunk distribution in parallel processing with various file sizes and split configurations.
+
+    This test simulates how txt_to_mp3_parallel calculates chunks:
+    - num_parts = max(1, int(file_size_kb / split_kb))
+    - Then splits text using split_text_by_paragraphs(text, num_parts)
+
+    Verifies:
+    - Total number of chunks matches expectation
+    - Chunk sizes are approximately equal
+    - Content is preserved
+    """
+    # Create a file with explicit paragraph boundaries
+    paragraph = "This is a test paragraph with some text. " * 20
+    single_para_size = len((paragraph + "\n\n").encode("utf-8"))
+    paragraphs_needed = int((file_size_kb * 1024) / single_para_size)
+
+    # Create file content ensuring proper paragraph structure
+    with open(temp_text_file, "w", encoding="utf-8") as f:
+        for i in range(paragraphs_needed):
+            f.write(paragraph)
+            if i < paragraphs_needed - 1:
+                f.write("\n\n")  # Double newlines between paragraphs
+            else:
+                f.write("\n")  # Single newline after last paragraph
+
+    # Read the file
+    text = temp_text_file.read_text(encoding="utf-8")
+    actual_file_size_kb = len(text.encode("utf-8")) / 1024
+
+    # Calculate expected number of chunks (same logic as txt_to_mp3_parallel)
+    expected_chunks = max(1, int(actual_file_size_kb / split_kb))
+
+    # Split the text
+    chunks = mod.split_text_by_paragraphs(text, expected_chunks)
+
+    # Verify total number of chunks matches expectation
+    assert len(chunks) == expected_chunks, (
+        f"Expected {expected_chunks} chunks for {actual_file_size_kb:.1f}KB file "
+        f"with {split_kb}KB split, got {len(chunks)}"
+    )
+
+    # Verify chunks are non-empty and properly terminated
+    chunk_sizes_bytes = []
+    for i, chunk in enumerate(chunks):
+        # Each chunk should be non-empty
+        assert chunk.strip(), f"Chunk {i} is empty"
+
+        # Check chunk endings
+        if i < len(chunks) - 1:
+            # Non-final chunks must end with exactly two newlines
+            assert chunk.endswith("\n\n"), f"Chunk {i} should end with exactly two newlines"
+        else:
+            # Final chunk must end with exactly one newline
+            assert chunk.endswith("\n") and not chunk.endswith(
+                "\n\n"
+            ), "Final chunk should end with exactly one newline"
+
+        # Track chunk sizes for distribution check
+        chunk_sizes_bytes.append(len(chunk.encode("utf-8")))
+
+    # Verify chunk sizes are approximately equal
+    avg_size_bytes = sum(chunk_sizes_bytes) / len(chunk_sizes_bytes)
+    avg_size_kb = avg_size_bytes / 1024
+
+    # Check that average chunk size is close to target split size
+    # Allow some deviation since we split on paragraph boundaries
+    size_ratio = avg_size_kb / split_kb
+    assert 0.7 <= size_ratio <= 1.5, (
+        f"Average chunk size ({avg_size_kb:.1f}KB) should be close to target "
+        f"split size ({split_kb}KB), got ratio {size_ratio:.2f}"
+    )
+
+    # Verify individual chunk sizes are approximately equal (within 30% of average)
+    for i, size_bytes in enumerate(chunk_sizes_bytes):
+        size_kb = size_bytes / 1024
+        deviation = abs(size_bytes - avg_size_bytes) / avg_size_bytes
+        assert deviation <= 0.3, (
+            f"Chunk {i} size ({size_kb:.1f}KB) deviates {deviation*100:.1f}% from average "
+            f"({avg_size_kb:.1f}KB), exceeds 30% threshold"
+        )
+
+    # Verify content is preserved
+    def normalize_text(t: str) -> str:
+        """Normalize text for comparison (strip whitespace and normalize newlines)."""
+        return "\n".join(p.strip() for p in t.split("\n") if p.strip())
+
+    original_text_normalized = normalize_text(text)
+    joined_chunks_normalized = normalize_text("".join(chunks))
+    assert original_text_normalized == joined_chunks_normalized, "Content was not preserved after splitting"
+
+
 def test_extreme_split_sizes(temp_text_file: Path):
     """Test splitting with extreme but valid configurations."""
     # Test with minimum reasonable split size (10KB)
