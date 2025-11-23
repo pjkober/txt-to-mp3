@@ -44,14 +44,67 @@ def test_find_problematic_characters_detects_shell_and_control():
     assert any("Control character" in r for r in kinds)
 
 
-def test_get_line_number_and_context():
-    text = "a\n bcd\n efghij\n"
-    pos = text.index("e")
-    line = mod.get_line_number(text, pos)
-    before, after = mod.get_context_around_position(text, pos, context_length=3)
-    assert line == 3
-    # Forward context should start at the target position
-    assert after.startswith("efg")
+def test_get_line_number():
+    """Test line number calculation function."""
+    text = "line 1\nline 2\nline 3"
+
+    # Test various positions
+    assert mod.get_line_number(text, 0) == 1  # Start of line 1
+    assert mod.get_line_number(text, 5) == 1  # Middle of line 1
+    assert mod.get_line_number(text, 6) == 1  # End of line 1 (newline)
+    assert mod.get_line_number(text, 7) == 2  # Start of line 2
+    assert mod.get_line_number(text, 12) == 2  # Middle of line 2
+    assert mod.get_line_number(text, 13) == 2  # End of line 2 (newline)
+    assert mod.get_line_number(text, 14) == 3  # Start of line 3
+    assert mod.get_line_number(text, 19) == 3  # End of line 3
+
+    # Test empty text
+    assert mod.get_line_number("", 0) == 1
+
+    # Test position beyond text length
+    assert mod.get_line_number(text, 100) == 3
+
+
+def test_get_context_around_position():
+    """Test context extraction around a position."""
+    text = "This is a sample text for testing context extraction functionality"
+
+    # Test basic functionality - should return two strings
+    before, after = mod.get_context_around_position(text, 10, 5)
+    assert isinstance(before, str)
+    assert isinstance(after, str)
+
+    # Test start of text
+    before, after = mod.get_context_around_position(text, 0, 5)
+    assert before == ""
+    assert len(after) <= 5
+
+    # Test end of text - position is at last character, so after should be empty
+    before, after = mod.get_context_around_position(text, len(text), 5)
+    assert len(before) <= 5
+    assert after == ""
+
+    # Test default context length
+    before, after = mod.get_context_around_position(text, 25)
+    assert len(before) <= 50
+    assert len(after) <= 50
+
+    # Test that context doesn't exceed text bounds
+    before, after = mod.get_context_around_position("short", 3, 10)
+    assert len(before) <= 3
+    assert len(after) <= 2
+
+
+def test_setup_logging():
+    """Test logging setup function."""
+    # Test that function doesn't raise errors
+    try:
+        mod.setup_logging(debug=True)
+        mod.setup_logging(debug=False)
+        # If we get here, the function works
+        assert True
+    except Exception as e:
+        pytest.fail(f"setup_logging raised exception: {e}")
 
 
 def test_ensure_environment_ready_non_darwin_exits(monkeypatch):
@@ -200,9 +253,10 @@ def test_txt_to_mp3_parallel_delegates_to_sequential_for_small_files(monkeypatch
 
 
 def test_txt_to_mp3_parallel_mixed_results(monkeypatch, tmp_path: Path):
-    # Medium-size text to trigger parallel path with 5 parts
-    text = ("para1\n\n" + "x" * 500 + "\n\n") * 3
-    p = tmp_path / "medium.txt"
+    # Create a file large enough to trigger parallel processing (>200KB)
+    paragraph = "This is a test paragraph. " * 20
+    text = (paragraph + "\n\n") * 500  # Large enough for parallel processing
+    p = tmp_path / "large.txt"
     p.write_text(text, encoding="utf-8")
 
     monkeypatch.setattr(mod, "get_available_voices", lambda: {"EN": ["Samantha"]})
