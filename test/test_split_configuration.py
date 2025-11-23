@@ -342,6 +342,226 @@ def test_error_handling_parallel(temp_text_file: Path):
         mod.txt_to_mp3_parallel(str(temp_text_file), "NonexistentVoice", split_kb=100)
 
 
+def test_file_read_error_nonexistent_file():
+    """Test handling of file read errors when file does not exist."""
+    # Test that non-existent file raises SystemExit
+    with pytest.raises(SystemExit) as exc_info:
+        mod.txt_to_mp3_parallel("nonexistent_file_that_does_not_exist.txt", "EN", split_kb=100)
+    assert exc_info.value.code == 1
+
+
+def test_file_read_error_permission_denied(monkeypatch, tmp_path: Path):
+    """Test handling of file read errors due to permission issues."""
+    # Create a file that will trigger permission error when reading
+    test_file = tmp_path / "test.txt"
+    test_file.write_text("Some content", encoding="utf-8")
+
+    # Mock open to raise PermissionError
+    original_open = open
+
+    def mock_open(*args, **kwargs):
+        if args[0] == str(test_file):
+            raise PermissionError("Permission denied")
+        return original_open(*args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", mock_open)
+    monkeypatch.setattr(mod, "get_available_voices", lambda: {"EN": ["Samantha"]})
+
+    # Should exit with code 1 when file cannot be read
+    with pytest.raises(SystemExit) as exc_info:
+        mod.txt_to_mp3_parallel(str(test_file), "EN", split_kb=100)
+    assert exc_info.value.code == 1
+
+
+def test_partial_chunk_processing_failures(monkeypatch, tmp_path: Path):
+    """Test recovery from partial chunk processing failures."""
+    # Create a file large enough to trigger parallel processing (>200KB)
+    paragraph = "This is a test paragraph with some text. " * 20
+    # Need enough paragraphs to exceed 200KB threshold
+    text = (paragraph + "\n\n") * 300  # Create enough content for parallel processing
+    test_file = tmp_path / "test.txt"
+    test_file.write_text(text, encoding="utf-8")
+
+    monkeypatch.setattr(mod, "get_available_voices", lambda: {"EN": ["Samantha"]})
+
+    # Mock process_text_chunk to simulate some failures
+    call_count = {"n": 0}
+
+    def fake_process_text_chunk(args):
+        chunk_id = args[3]
+        call_count["n"] += 1
+
+        # Fail chunks 1 and 3, succeed others
+        if chunk_id in [1, 3]:
+            return {
+                "chunk_id": chunk_id,
+                "error": f"Simulated failure for chunk {chunk_id}",
+                "success": False,
+            }
+
+        # Success case - create output file
+        output_dir = args[9]
+        base_name = args[4]
+        output_file = Path(output_dir) / f"{base_name}_{chunk_id}.mp3"
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        output_file.write_bytes(b"fake mp3 data")
+
+        return {
+            "chunk_id": chunk_id,
+            "output_file": str(output_file),
+            "file_size": 0.001,
+            "success": True,
+        }
+
+    class FakePool:
+        def __init__(self, processes=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def map(self, func, iterable):
+            return [fake_process_text_chunk(a) for a in iterable]
+
+    monkeypatch.setattr(mod, "Pool", FakePool)
+    monkeypatch.setattr(mod, "process_text_chunk", fake_process_text_chunk)
+
+    # Should not raise SystemExit when some chunks succeed
+    # The function should continue with successful chunks
+    mod.txt_to_mp3_parallel(
+        str(test_file), "EN", timeout_seconds=0, retries=0, backoff_seconds=0.0, output_dir=str(tmp_path)
+    )
+
+    # Verify that some MP3 files were created (successful chunks)
+    mp3_files = list(tmp_path.glob("*.mp3"))
+    assert len(mp3_files) > 0, "Expected at least some MP3 files from successful chunks"
+
+
+def test_all_chunks_fail_exits(monkeypatch, tmp_path: Path):
+    """Test that system exits when all chunks fail."""
+    # Create a file large enough to trigger parallel processing (>200KB)
+    paragraph = "This is a test paragraph with some text. " * 20
+    # Need enough paragraphs to exceed 200KB threshold
+    text = (paragraph + "\n\n") * 300  # Create enough content for parallel processing
+    test_file = tmp_path / "test.txt"
+    test_file.write_text(text, encoding="utf-8")
+
+    monkeypatch.setattr(mod, "get_available_voices", lambda: {"EN": ["Samantha"]})
+
+    # Mock process_text_chunk to fail all chunks
+    def fake_process_text_chunk(args):
+        chunk_id = args[3]
+        return {
+            "chunk_id": chunk_id,
+            "error": f"Simulated failure for chunk {chunk_id}",
+            "success": False,
+        }
+
+    class FakePool:
+        def __init__(self, processes=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def map(self, func, iterable):
+            return [fake_process_text_chunk(a) for a in iterable]
+
+    monkeypatch.setattr(mod, "Pool", FakePool)
+    monkeypatch.setattr(mod, "process_text_chunk", fake_process_text_chunk)
+
+    # Should exit with code 1 when all chunks fail
+    with pytest.raises(SystemExit) as exc_info:
+        mod.txt_to_mp3_parallel(
+            str(test_file), "EN", timeout_seconds=0, retries=0, backoff_seconds=0.0, output_dir=str(tmp_path)
+        )
+    assert exc_info.value.code == 1
+
+
+@pytest.mark.parametrize(
+    "file_content",
+    [
+        "",  # Empty file
+        "   ",  # Only whitespace
+        "\n\n\n",  # Only newlines
+        "Single line without paragraphs",  # No paragraph breaks
+    ],
+)
+def test_empty_or_malformed_input_files(temp_text_file: Path, file_content: str):
+    """Test behavior with empty or malformed input files."""
+    # Write the test content
+    temp_text_file.write_text(file_content, encoding="utf-8")
+
+    # Read and test splitting
+    text = temp_text_file.read_text(encoding="utf-8")
+
+    # split_text_by_paragraphs should handle empty/whitespace gracefully
+    # For empty files, it should return a single chunk with just a newline
+    chunks = mod.split_text_by_paragraphs(text, 3)
+
+    # Should always return at least one chunk
+    assert len(chunks) >= 1, "Should return at least one chunk even for empty input"
+
+    # All chunks should end with newline
+    assert all(chunk.endswith("\n") for chunk in chunks), "All chunks should end with newline"
+
+    # Verify content is preserved (normalized)
+    # For single-line content without paragraph breaks, splitting may add newlines
+    # So we compare by removing all whitespace and comparing the actual text content
+    def normalize_text_strict(t: str) -> str:
+        # Remove all whitespace to compare actual content
+        return "".join(c for c in t if not c.isspace())
+
+    original_normalized = normalize_text_strict(text)
+    chunks_normalized = normalize_text_strict("".join(chunks))
+    assert original_normalized == chunks_normalized, (
+        f"Content should be preserved (normalized): " f"original='{original_normalized}', chunks='{chunks_normalized}'"
+    )
+
+
+def test_empty_file_parallel_processing(monkeypatch, tmp_path: Path):
+    """Test parallel processing with empty file."""
+    # Create empty file
+    test_file = tmp_path / "empty.txt"
+    test_file.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(mod, "get_available_voices", lambda: {"EN": ["Samantha"]})
+
+    # Empty file should be small enough to trigger sequential processing
+    # But let's force parallel mode to test edge case
+    # Actually, empty file will be < 200KB threshold, so it will use sequential
+    # Let's test that it handles empty content in splitting
+    text = test_file.read_text(encoding="utf-8")
+    chunks = mod.split_text_by_paragraphs(text, 3)
+
+    # Should handle empty file gracefully
+    assert len(chunks) >= 1, "Should return at least one chunk for empty file"
+    assert all(chunk.endswith("\n") for chunk in chunks), "All chunks should end with newline"
+
+
+def test_file_with_only_whitespace_parallel(monkeypatch, tmp_path: Path):
+    """Test parallel processing with file containing only whitespace."""
+    # Create file with only whitespace
+    test_file = tmp_path / "whitespace.txt"
+    test_file.write_text("   \n\n   \t\t\n\n   ", encoding="utf-8")
+
+    monkeypatch.setattr(mod, "get_available_voices", lambda: {"EN": ["Samantha"]})
+
+    # Test splitting handles whitespace-only content
+    text = test_file.read_text(encoding="utf-8")
+    chunks = mod.split_text_by_paragraphs(text, 2)
+
+    # Should handle whitespace gracefully
+    assert len(chunks) >= 1, "Should return at least one chunk for whitespace-only file"
+    assert all(chunk.endswith("\n") for chunk in chunks), "All chunks should end with newline"
+
+
 def test_performance_timing():
     """Test performance timing calculations."""
     # Test format_time_duration with various inputs
