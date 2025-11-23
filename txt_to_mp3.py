@@ -619,126 +619,6 @@ def split_text_by_paragraphs(text: str, num_parts: int) -> List[str]:
             parts[-1] = parts[-1].rstrip() + "\n"
 
     return parts
-    current_start = 0
-
-    for i in range(num_parts - 1):  # Process all but last part
-        target_end = (i + 1) * target_bytes
-
-        # Find best paragraph break near target size
-        best_break = None
-        for brk in paragraph_breaks:
-            part_bytes = len(text[current_start:brk].encode("utf-8"))
-            if part_bytes >= target_bytes * 0.8:
-                best_break = brk
-                break
-
-        if not best_break:
-            # No good paragraph break found - find a place to break
-            # that doesn't split words
-            pos = current_start + target_bytes
-            while pos < len(text) and text[pos] != " " and text[pos] != "\n":
-                pos += 1
-            if pos >= len(text) - 1:
-                # Couldn't find a good break point - use exact size
-                pos = current_start + target_bytes
-            best_break = pos
-
-        # Add the part with proper ending
-        part = text[current_start:best_break].rstrip() + "\n\n"
-        parts.append(part)
-        current_start = best_break
-
-    # Add the last part (without trailing newlines)
-    parts.append(text[current_start:].rstrip())
-
-    # Check sizes and adjust if needed
-    sizes = [len(p.encode("utf-8")) for p in parts]
-    avg_size = sum(sizes) / len(sizes)
-    max_deviation = max(abs(s - avg_size) / avg_size for s in sizes)
-
-    # If sizes are too uneven, adjust the largest parts
-    if max_deviation > 0.2:  # 20% max deviation
-        while True:
-            sizes = [len(p.encode("utf-8")) for p in parts]
-            if max(abs(s - avg_size) / avg_size for s in sizes) <= 0.2:
-                break
-
-            # Find the largest and smallest parts
-            largest_idx = sizes.index(max(sizes))
-            smallest_idx = sizes.index(min(sizes))
-
-            if largest_idx == len(parts) - 1:
-                # If largest is last part, use second largest
-                sizes[largest_idx] = -1  # Temporarily mask it
-                largest_idx = sizes.index(max(sizes))
-
-            # Move some content from largest to smallest
-            large_part = parts[largest_idx].rstrip()
-            split_point = len(large_part) * 9 // 10  # Take 10% off the end
-
-            # Find a good break point (end of line)
-            while split_point > 0 and large_part[split_point] not in " \n":
-                split_point -= 1
-            if split_point == 0:
-                split_point = len(large_part) * 9 // 10  # Fall back to exact position
-
-            # Move the content
-            moved_text = large_part[split_point:].lstrip()
-            parts[largest_idx] = large_part[:split_point].rstrip() + "\n\n"
-            if smallest_idx == len(parts) - 1:
-                parts[smallest_idx] = (moved_text + "\n\n" + parts[smallest_idx].rstrip()).rstrip()
-            else:
-                parts[smallest_idx] = moved_text + "\n\n" + parts[smallest_idx]
-
-    return parts
-
-    # Dodaj początek i koniec tekstu
-    paragraph_ends = [0] + paragraph_ends
-    if paragraph_ends[-1] != len(text):
-        paragraph_ends.append(len(text))
-
-    # Oblicz docelowy rozmiar każdej części
-    total_length = len(text)
-    target_size = total_length // num_parts
-
-    parts = []
-    current_start = 0
-
-    for part_num in range(num_parts):
-        if part_num == num_parts - 1:
-            # Ostatnia część - weź wszystko co zostało
-            parts.append(text[current_start:])
-            break
-
-        # Znajdź najlepszy punkt końca dla tej części
-        target_end = current_start + target_size
-
-        # Znajdź najbliższy koniec akapitu
-        best_end = paragraph_ends[-1]  # Domyślnie koniec tekstu
-        min_distance = float("inf")
-
-        for end_pos in paragraph_ends:
-            if end_pos > current_start:  # Musi być po początku
-                distance = abs(end_pos - target_end)
-                if distance < min_distance:
-                    min_distance = distance
-                    best_end = end_pos
-
-        # Dodaj część
-        part_text = text[current_start:best_end].strip()
-        if part_text:  # Tylko niepuste części
-            parts.append(part_text)
-
-        current_start = best_end
-
-        # Usuń użyte punkty końca
-        while paragraph_ends and paragraph_ends[0] <= best_end:
-            paragraph_ends.pop(0)
-
-    # Usuń puste części i upewnij się, że mamy właściwą liczbę
-    parts = [part for part in parts if part.strip()]
-
-    return parts
 
 
 def ensure_environment_ready() -> None:
@@ -1303,18 +1183,11 @@ def txt_to_mp3_parallel(
                 pass
 
 
-def parse_arguments(argv=None) -> argparse.Namespace:
-    """Parse and validate command line arguments.
-
-    Args:
-        argv: List of command line arguments (used for testing). If None, uses sys.argv[1:].
-              When using for testing, ensure it contains ONLY the arguments for this script.
+def create_argument_parser() -> argparse.ArgumentParser:
+    """Create and return argument parser for testing and validation.
 
     Returns:
-        Parsed command line arguments
-
-    Raises:
-        SystemExit: If argument validation fails
+        Configured ArgumentParser instance
     """
     parser = argparse.ArgumentParser(
         prog="txt_to_mp3",  # Set explicit program name to avoid issues in tests
@@ -1339,7 +1212,23 @@ def parse_arguments(argv=None) -> argparse.Namespace:
         help="Filename template for sequential output (placeholders: {base},{lang},{voice},{time})",
     )
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
+    return parser
 
+
+def parse_arguments(argv=None) -> argparse.Namespace:
+    """Parse and validate command line arguments.
+
+    Args:
+        argv: List of command line arguments (used for testing). If None, uses sys.argv[1:].
+              When using for testing, ensure it contains ONLY the arguments for this script.
+
+    Returns:
+        Parsed command line arguments
+
+    Raises:
+        SystemExit: If argument validation fails
+    """
+    parser = create_argument_parser()
     args = parser.parse_args(argv)
 
     # Validate numeric arguments
@@ -1362,21 +1251,6 @@ def parse_arguments(argv=None) -> argparse.Namespace:
         args.split_kb = FILE_SIZE_THRESHOLDS["DEFAULT_SPLIT_KB"]
 
     return args
-
-    # Parse split size if provided
-    if parsed_args.split is not None:
-        if not parsed_args.split.lower().endswith("k"):
-            parser.error("Split size must be specified in KB with 'k' suffix (e.g., 100k)")
-        try:
-            parsed_args.split_kb = int(parsed_args.split.lower().rstrip("k"))
-            if parsed_args.split_kb < 1:
-                parser.error("Split size must be positive")
-        except ValueError:
-            parser.error("Invalid split size format. Must be a number followed by 'k' (e.g., 100k)")
-    else:
-        parsed_args.split_kb = FILE_SIZE_THRESHOLDS["DEFAULT_SPLIT_KB"]
-
-    return parsed_args
 
 
 def main() -> None:
