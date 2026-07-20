@@ -378,7 +378,7 @@ def test_partial_chunk_processing_failures(monkeypatch, tmp_path: Path):
     # Create a file large enough to trigger parallel processing (>200KB)
     paragraph = "This is a test paragraph with some text. " * 20
     # Need enough paragraphs to exceed 200KB threshold
-    text = (paragraph + "\n\n") * 300  # Create enough content for parallel processing
+    text = (paragraph + "\n\n") * 500  # Create enough content for parallel processing (>200KB)
     test_file = tmp_path / "test.txt"
     test_file.write_text(text, encoding="utf-8")
 
@@ -445,7 +445,7 @@ def test_all_chunks_fail_exits(monkeypatch, tmp_path: Path):
     # Create a file large enough to trigger parallel processing (>200KB)
     paragraph = "This is a test paragraph with some text. " * 20
     # Need enough paragraphs to exceed 200KB threshold
-    text = (paragraph + "\n\n") * 300  # Create enough content for parallel processing
+    text = (paragraph + "\n\n") * 500  # Create enough content for parallel processing (>200KB)
     test_file = tmp_path / "test.txt"
     test_file.write_text(text, encoding="utf-8")
 

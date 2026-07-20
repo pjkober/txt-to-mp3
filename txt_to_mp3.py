@@ -64,6 +64,7 @@ class TextToMP3Converter:
         retries: int = 3,
         backoff: float = 1.0,
         debug: bool = False,
+        filename_template: str = "{base}_{lang}-{voice}",
     ) -> None:
         """Initialize the converter with configuration.
 
@@ -76,6 +77,7 @@ class TextToMP3Converter:
             retries: Number of retries for failed commands
             backoff: Backoff multiplier between retries
             debug: Enable debug logging
+            filename_template: Template for output filenames
 
         Raises:
             EnvironmentError: If system requirements not met
@@ -89,6 +91,11 @@ class TextToMP3Converter:
         self.retries = retries
         self.backoff = backoff
         self.debug = debug
+        self.filename_template = filename_template
+
+        # Validate control characters first
+        self._validate_control_characters()
+        self._validate_path_traversal()
 
         self._validate_environment()
         self._validate_input()
@@ -98,6 +105,22 @@ class TextToMP3Converter:
 
         # Create output directory if it doesn't exist
         os.makedirs(self.output_dir, exist_ok=True)
+
+    def _validate_control_characters(self) -> None:
+        """Verify that string inputs contain no control characters."""
+        for val, name in [
+            (self.voice, "Voice"),
+            (self.language, "Language"),
+            (self.output_dir, "Output directory"),
+            (self.filename_template, "Filename template"),
+        ]:
+            if any(ord(c) < 32 or ord(c) == 127 for c in val):
+                raise ValueError(f"{name} contains control characters")
+
+    def _validate_path_traversal(self) -> None:
+        """Verify that the filename template is safe from path traversal."""
+        if "/" in self.filename_template or "\\" in self.filename_template or ".." in self.filename_template:
+            raise ValueError("Filename template contains path traversal sequences")
 
     def _validate_environment(self) -> None:
         """Validate system requirements.
@@ -198,6 +221,7 @@ class TextToMP3Converter:
                 retries=self.retries,
                 backoff_seconds=self.backoff,
                 output_dir=self.output_dir,
+                filename_template=self.filename_template,
             )
         except Exception as exc:  # noqa: BLE001 - wrap generic exceptions
             raise ConversionError(f"Conversion failed: {exc}") from exc
@@ -347,13 +371,59 @@ class TempFileManager:
 
 # Logging setup
 def setup_logging(debug: bool) -> None:
-    """Configures logging with timestamp and level."""
+    """Configures logging with timestamp and level, and redacts home paths."""
     level = logging.DEBUG if debug else logging.INFO
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+
+    class PathRedactingFormatter(logging.Formatter):
+        """Custom formatter that replaces the user's home directory path with '~'."""
+
+        def __init__(self, fmt: Optional[str] = None, datefmt: Optional[str] = None) -> None:
+            super().__init__(fmt, datefmt)
+            self.home_dir = os.path.expanduser("~")
+            self.home_dir_real = os.path.realpath(self.home_dir) if self.home_dir else None
+
+        def format(self, record: logging.LogRecord) -> str:
+            msg = super().format(record)
+            if self.home_dir:
+                msg = msg.replace(self.home_dir, "~")
+            if self.home_dir_real and self.home_dir_real != self.home_dir:
+                msg = msg.replace(self.home_dir_real, "~")
+            return msg
+
+    root = logging.getLogger()
+    # Remove existing handlers to avoid duplicates
+    for handler in root.handlers[:]:
+        root.removeHandler(handler)
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setLevel(level)
+    formatter = PathRedactingFormatter(
+        fmt="%(asctime)s %(levelname)s %(name)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
+    handler.setFormatter(formatter)
+    root.addHandler(handler)
+    root.setLevel(level)
+
+
+def _validate_inputs_safety(
+    voice: str,
+    language: str,
+    output_dir: str,
+    filename_template: str,
+) -> None:
+    """Validate input parameters to prevent control character injection and path traversal."""
+    for val, name in [
+        (voice, "Voice"),
+        (language, "Language"),
+        (output_dir, "Output directory"),
+        (filename_template, "Filename template"),
+    ]:
+        if any(ord(c) < 32 or ord(c) == 127 for c in val):
+            raise ValueError(f"{name} contains control characters")
+
+    if "/" in filename_template or "\\" in filename_template or ".." in filename_template:
+        raise ValueError("Filename template contains path traversal sequences")
 
 
 @lru_cache(maxsize=1)
@@ -692,6 +762,12 @@ def process_text_chunk(args: Tuple[str, str, str, int, str, str, float, int, flo
     temp_aiff_file = os.path.join(temp_dir, f"temp_audio_{chunk_id}.aiff")
     output_mp3_file = os.path.join(output_dir, f"{base_name}_{chunk_id}.mp3")
 
+    # Verify that the output path does not escape the output directory
+    abs_output_dir = os.path.abspath(output_dir)
+    abs_output_mp3 = os.path.abspath(output_mp3_file)
+    if not abs_output_mp3.startswith(abs_output_dir + os.sep) and abs_output_mp3 != abs_output_dir:
+        raise ValueError("Output file path escapes output directory")
+
     process_start = time.time()
 
     try:
@@ -824,6 +900,12 @@ def txt_to_mp3_sequential(
     temp_aiff = None
     temp_text_file = None
 
+    try:
+        _validate_inputs_safety(voice, language, output_dir, filename_template)
+    except ValueError as e:
+        print(f"Error: {e}")
+        sys.exit(1)
+
     current_time = datetime.datetime.now().strftime("%H-%M-%S")
     base_name = os.path.splitext(os.path.basename(input_file))[0]
     safe_lang = language.lower()
@@ -831,6 +913,13 @@ def txt_to_mp3_sequential(
     output_stem = filename_template.format(base=base_name, lang=safe_lang, voice=safe_voice, time=current_time)
     output_file = os.path.join(output_dir, f"{output_stem}.mp3")
     temp_aiff = f"__temp{current_time}-{voice}.aiff"
+
+    # Verify that the output path does not escape the output directory
+    abs_output_dir = os.path.abspath(output_dir)
+    abs_output_file = os.path.abspath(output_file)
+    if not abs_output_file.startswith(abs_output_dir + os.sep) and abs_output_file != abs_output_dir:
+        print("Error: Output path escapes output directory")
+        sys.exit(1)
 
     try:
         print(f"Reading file: {input_file}")
@@ -1037,6 +1126,12 @@ def txt_to_mp3_parallel(
         print("Available languages and voices:")
         for lang, v in voices.items():
             print(f"{lang}: {', '.join(v)}")
+        sys.exit(1)
+
+    try:
+        _validate_inputs_safety(voice, language, output_dir, "{base}_{lang}-{voice}")
+    except ValueError as e:
+        print(f"Error: {e}")
         sys.exit(1)
 
     try:
@@ -1272,6 +1367,7 @@ def main() -> None:
             retries=args.retries,
             backoff=args.backoff,
             debug=args.debug,
+            filename_template=args.filename_template,
         )
 
         # Determine processing mode

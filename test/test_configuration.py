@@ -6,7 +6,6 @@ import tempfile
 import shutil
 from typing import Generator
 import importlib.util
-import argparse
 
 
 # Import module under test
@@ -76,61 +75,55 @@ def test_split_size_validation(split_size: str, valid: bool):
 )
 def test_voice_parameter_validation(voice: str, valid: bool):
     """Test validation of voice/language parameter."""
-    parser = mod.create_argument_parser()
-
     args = ["input.txt", voice]
 
     if valid:
-        parsed_args = parser.parse_args(args)
+        parsed_args = mod.parse_arguments(args)
         assert parsed_args.language_or_voice == voice, "Voice/language should match input"
     else:
         # Empty string is actually accepted by parser as a positional argument
         # Real validation happens later in application logic
         if voice == "":
             # Empty string is technically valid for parser (it's just an empty string)
-            parsed_args = parser.parse_args(args)
+            parsed_args = mod.parse_arguments(args)
             assert parsed_args.language_or_voice == "", "Empty string is accepted by parser"
         else:
             # Other invalid cases would be validated in application logic
-            parsed_args = parser.parse_args(args)
+            parsed_args = mod.parse_arguments(args)
             assert parsed_args.language_or_voice == voice, "Parser accepts any string"
 
 
 def test_input_file_validation(temp_text_file: Path):
     """Test validation of input file parameter."""
-    parser = mod.create_argument_parser()
-
     # Test with existing file - parser accepts it (validation happens later in main)
-    args = parser.parse_args([str(temp_text_file), "EN"])
+    args = mod.parse_arguments([str(temp_text_file), "EN"])
     assert args.input_file == str(temp_text_file), "Should accept file path"
 
     # Parser doesn't validate file existence - it just accepts the path
     # Non-existent files are accepted by parser, validation happens in application logic
     non_existent = temp_text_file.parent / "non_existent.txt"
-    args = parser.parse_args([str(non_existent), "EN"])
+    args = mod.parse_arguments([str(non_existent), "EN"])
     assert args.input_file == str(non_existent), "Parser accepts any path string"
 
     # Directory is also accepted by parser
-    args = parser.parse_args([str(temp_text_file.parent), "EN"])
+    args = mod.parse_arguments([str(temp_text_file.parent), "EN"])
     assert args.input_file == str(temp_text_file.parent), "Parser accepts directory path"
 
 
 def test_output_directory_validation(temp_output_dir: Path, temp_text_file: Path):
     """Test validation of output directory parameter."""
-    parser = mod.create_argument_parser()
-
     # Test with existing directory - parser accepts it
-    args = parser.parse_args([str(temp_text_file), "EN", "--output-dir", str(temp_output_dir)])
+    args = mod.parse_arguments([str(temp_text_file), "EN", "--output-dir", str(temp_output_dir)])
     assert args.output_dir == str(temp_output_dir), "Should accept existing directory path"
 
     # Test with non-existent directory - parser accepts any path string
     non_existent = temp_output_dir / "new_dir"
-    args = parser.parse_args([str(temp_text_file), "EN", "--output-dir", str(non_existent)])
+    args = mod.parse_arguments([str(temp_text_file), "EN", "--output-dir", str(non_existent)])
     assert args.output_dir == str(non_existent), "Should accept new directory path"
 
     # Parser doesn't validate that output-dir is a directory vs file
     # It just accepts the string - validation happens in application logic
-    args = parser.parse_args([str(temp_text_file), "EN", "--output-dir", str(temp_text_file)])
+    args = mod.parse_arguments([str(temp_text_file), "EN", "--output-dir", str(temp_text_file)])
     assert args.output_dir == str(temp_text_file), "Parser accepts any path string"
 
 
@@ -176,18 +169,8 @@ def test_combined_parameter_validation(temp_text_file: Path, temp_output_dir: Pa
 )
 def test_missing_required_arguments(args: list[str], expected_error: str):
     """Test handling of missing required arguments."""
-    parser = mod.create_argument_parser()
-
     with pytest.raises(SystemExit):
-        try:
-            parser.parse_args(args)
-        except (argparse.ArgumentError, SystemExit) as e:
-            error_msg = str(e)
-            # Check if expected error is in the message or stderr
-            if expected_error not in error_msg:
-                # Sometimes argparse prints to stderr, check if it's a general error
-                pass
-            raise
+        mod.parse_arguments(args)
 
 
 def test_language_voice_validation_in_parallel_processing(monkeypatch, tmp_path: Path):
@@ -195,7 +178,7 @@ def test_language_voice_validation_in_parallel_processing(monkeypatch, tmp_path:
     # Create a file large enough to trigger parallel processing
     test_file = tmp_path / "test.txt"
     paragraph = "This is a test paragraph. " * 20
-    text = (paragraph + "\n\n") * 300  # Large enough for parallel processing
+    text = (paragraph + "\n\n") * 500  # Large enough for parallel processing (>200KB)
     test_file.write_text(text, encoding="utf-8")
 
     # Mock get_available_voices to return known voices
@@ -213,7 +196,7 @@ def test_language_voice_validation_with_valid_voice(monkeypatch, tmp_path: Path)
     # Create a file large enough to trigger parallel processing
     test_file = tmp_path / "test.txt"
     paragraph = "This is a test paragraph. " * 20
-    text = (paragraph + "\n\n") * 300
+    text = (paragraph + "\n\n") * 500  # Large enough for parallel processing (>200KB)
     test_file.write_text(text, encoding="utf-8")
 
     # Mock get_available_voices
@@ -232,7 +215,7 @@ def test_language_voice_validation_with_valid_voice(monkeypatch, tmp_path: Path)
             return False
 
         def map(self, func, iterable):
-            return []
+            return [func(x) for x in iterable]
 
     def fake_process_text_chunk(args):
         return {"chunk_id": 0, "success": False}
