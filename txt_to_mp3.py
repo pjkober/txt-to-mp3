@@ -1183,11 +1183,18 @@ def txt_to_mp3_parallel(
                 pass
 
 
-def create_argument_parser() -> argparse.ArgumentParser:
-    """Create and return argument parser for testing and validation.
+def parse_arguments(argv=None) -> argparse.Namespace:
+    """Parse and validate command line arguments.
+
+    Args:
+        argv: List of command line arguments (used for testing). If None, uses sys.argv[1:].
+              When using for testing, ensure it contains ONLY the arguments for this script.
 
     Returns:
-        Configured ArgumentParser instance
+        Parsed command line arguments
+
+    Raises:
+        SystemExit: If argument validation fails
     """
     parser = argparse.ArgumentParser(
         prog="txt_to_mp3",  # Set explicit program name to avoid issues in tests
@@ -1212,23 +1219,7 @@ def create_argument_parser() -> argparse.ArgumentParser:
         help="Filename template for sequential output (placeholders: {base},{lang},{voice},{time})",
     )
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
-    return parser
 
-
-def parse_arguments(argv=None) -> argparse.Namespace:
-    """Parse and validate command line arguments.
-
-    Args:
-        argv: List of command line arguments (used for testing). If None, uses sys.argv[1:].
-              When using for testing, ensure it contains ONLY the arguments for this script.
-
-    Returns:
-        Parsed command line arguments
-
-    Raises:
-        SystemExit: If argument validation fails
-    """
-    parser = create_argument_parser()
     args = parser.parse_args(argv)
 
     # Validate numeric arguments
@@ -1313,7 +1304,7 @@ def main() -> None:
         sys.exit(1)
     else:
         if logger:
-            logger.info("Conversion completed successfully")
+            logger.info("\nConversion completed successfully\n\n\n")
 
 
 if __name__ == "__main__":
