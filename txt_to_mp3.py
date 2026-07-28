@@ -10,9 +10,30 @@ import logging
 import argparse
 import platform
 import shutil
+import tempfile
+import uuid
 from functools import lru_cache
 from multiprocessing import Pool, cpu_count
-from typing import Any, Dict, List, Tuple, Optional
+from typing import Any, Dict, List, Tuple, Optional, TypedDict
+
+__all__ = [
+    "TextToMP3Error",
+    "ConversionError",
+    "EnvironmentSetupError",
+    "EnvironmentError",
+    "TextToMP3Converter",
+    "ProgressMonitor",
+    "TempFileManager",
+    "ChunkResult",
+    "setup_logging",
+    "get_available_voices",
+    "clean_text_for_say",
+    "split_text_by_paragraphs",
+    "txt_to_mp3_sequential",
+    "txt_to_mp3_parallel",
+    "parse_arguments",
+    "main",
+]
 
 
 # Custom Exception Classes
@@ -28,10 +49,25 @@ class ConversionError(TextToMP3Error):
     pass
 
 
-class EnvironmentError(TextToMP3Error):
+class EnvironmentSetupError(TextToMP3Error):
     """Raised when system environment requirements are not met."""
 
     pass
+
+
+# Backward compatibility alias
+EnvironmentError = EnvironmentSetupError
+
+
+class ChunkResult(TypedDict, total=False):
+    """Result structure returned by individual text chunk processing."""
+
+    chunk_id: int
+    output_file: str
+    process_time: float
+    file_size: float
+    success: bool
+    error: str
 
 
 # Configuration constants
@@ -80,7 +116,7 @@ class TextToMP3Converter:
             filename_template: Template for output filenames
 
         Raises:
-            EnvironmentError: If system requirements not met
+            EnvironmentSetupError: If system requirements not met
             ValueError: If parameters are invalid
         """
         self.input_file = os.path.abspath(input_file)
@@ -126,16 +162,16 @@ class TextToMP3Converter:
         """Validate system requirements.
 
         Raises:
-            EnvironmentError: If any system requirement is not met
+            EnvironmentSetupError: If any system requirement is not met
         """
         # OS Check
         if platform.system() != "Darwin":
-            raise EnvironmentError("This script requires macOS")
+            raise EnvironmentSetupError("This script requires macOS")
 
         # Required binaries check
         for cmd in ["say", "afconvert"]:
             if not shutil.which(cmd):
-                raise EnvironmentError(f"Required command '{cmd}' not found")
+                raise EnvironmentSetupError(f"Required command '{cmd}' not found")
 
         # Directory permissions check
         try:
@@ -145,14 +181,14 @@ class TextToMP3Converter:
                 f.write("")
             os.unlink(test_file)
         except (OSError, IOError) as e:
-            raise EnvironmentError(f"Output directory not writable: {e}")
+            raise EnvironmentSetupError(f"Output directory not writable: {e}")
 
     def _validate_input(self) -> None:
         """Validate input parameters and files.
 
         Raises:
             ValueError: If any parameter is invalid
-            EnvironmentError: If input file is not readable
+            EnvironmentSetupError: If input file is not readable
         """
         # Input file validation
         if not os.path.exists(self.input_file):
@@ -166,7 +202,7 @@ class TextToMP3Converter:
                 # Try reading first line to verify file is readable
                 f.readline()
         except (OSError, IOError) as e:
-            raise EnvironmentError(f"Input file not readable: {e}")
+            raise EnvironmentSetupError(f"Input file not readable: {e}")
         except UnicodeDecodeError as e:
             raise ValueError(f"Input file not valid UTF-8: {e}")
 
@@ -205,9 +241,9 @@ class TextToMP3Converter:
                 if not any(self.language in v for v in matching_voices):
                     raise ValueError(f"Voice '{self.voice}' does not support language '{self.language}'")
         except subprocess.TimeoutExpired:
-            raise EnvironmentError("Voice validation timed out")
+            raise EnvironmentSetupError("Voice validation timed out")
         except subprocess.CalledProcessError as e:
-            raise EnvironmentError(f"Voice validation failed: {e}")
+            raise EnvironmentSetupError(f"Voice validation failed: {e}")
 
     def convert(self) -> None:
         """Perform the text to MP3 conversion."""
@@ -223,8 +259,10 @@ class TextToMP3Converter:
                 output_dir=self.output_dir,
                 filename_template=self.filename_template,
             )
-        except Exception as exc:  # noqa: BLE001 - wrap generic exceptions
-            raise ConversionError(f"Conversion failed: {exc}") from exc
+        except Exception as exc:
+            if not isinstance(exc, TextToMP3Error):
+                raise ConversionError(f"Conversion failed: {exc}") from exc
+            raise
 
     def convert_parallel(
         self, num_chunks: Optional[int] = None, split_kb: int = FILE_SIZE_THRESHOLDS["DEFAULT_SPLIT_KB"]
@@ -248,7 +286,9 @@ class TextToMP3Converter:
                 split_kb=split_kb,
             )
         except Exception as exc:
-            raise ConversionError(f"Parallel conversion failed: {exc}") from exc
+            if not isinstance(exc, TextToMP3Error):
+                raise ConversionError(f"Parallel conversion failed: {exc}") from exc
+            raise
 
 
 class ProgressMonitor:
@@ -301,7 +341,7 @@ class ProgressMonitor:
 
 
 class TempFileManager:
-    """Context manager for temporary file and directory management."""
+    """Context manager for temporary file and directory management using stdlib tempfile."""
 
     def __init__(self, prefix: str = TEMP_DIR_PREFIX) -> None:
         """Initialize the temp file manager.
@@ -310,14 +350,15 @@ class TempFileManager:
             prefix: Prefix for temporary directory name
         """
         self.prefix = prefix
-        self.temp_dir = None
-        self.temp_files = []
+        self._temp_dir_obj: Optional[tempfile.TemporaryDirectory] = None
+        self.temp_dir: Optional[str] = None
+        self.temp_files: List[str] = []
         self.logger = logging.getLogger(__name__)
 
     def __enter__(self) -> "TempFileManager":
         """Create temporary directory."""
-        self.temp_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{self.prefix}_{int(time.time())}")
-        os.makedirs(self.temp_dir, exist_ok=True)
+        self._temp_dir_obj = tempfile.TemporaryDirectory(prefix=f"{self.prefix}_")
+        self.temp_dir = self._temp_dir_obj.name
         self.logger.debug(f"Created temporary directory: {self.temp_dir}")
         return self
 
@@ -331,12 +372,12 @@ class TempFileManager:
             except OSError as e:
                 self.logger.warning(f"Failed to remove temporary file {file_path}: {e}")
 
-        if self.temp_dir and os.path.exists(self.temp_dir):
+        if self._temp_dir_obj:
             try:
-                shutil.rmtree(self.temp_dir)
-                self.logger.debug(f"Removed temporary directory: {self.temp_dir}")
+                self._temp_dir_obj.cleanup()
+                self.logger.debug("Cleaned up temporary directory")
             except OSError as e:
-                self.logger.warning(f"Failed to remove temporary directory {self.temp_dir}: {e}")
+                self.logger.warning(f"Failed to remove temporary directory: {e}")
 
     def create_temp_file(self, suffix: str = "") -> str:
         """Create a temporary file and track it for cleanup.
@@ -351,18 +392,18 @@ class TempFileManager:
             Path to the created temporary file
 
         Raises:
-            EnvironmentError: If temp directory not initialized or file creation fails
+            EnvironmentSetupError: If temp directory not initialized or file creation fails
         """
         if not self.temp_dir:
-            raise EnvironmentError("Temporary directory not initialized")
+            raise EnvironmentSetupError("Temporary directory not initialized")
 
-        temp_path = os.path.join(self.temp_dir, f"temp_{len(self.temp_files)}_{int(time.time())}{suffix}")
+        unique_id = uuid.uuid4().hex
+        temp_path = os.path.join(self.temp_dir, f"temp_{unique_id}{suffix}")
         try:
-            # Create empty file
             with open(temp_path, "w"):
                 pass
         except OSError as e:
-            raise EnvironmentError(f"Failed to create temporary file: {e}")
+            raise EnvironmentSetupError(f"Failed to create temporary file: {e}")
 
         self.temp_files.append(temp_path)
         self.logger.debug(f"Created temporary file: {temp_path}")
@@ -461,6 +502,30 @@ def get_available_voices() -> Dict[str, List[str]]:
         voices[lang].append(voice_name)
 
     return voices
+
+
+def _resolve_voice_and_language(language_or_voice: str) -> Tuple[str, str]:
+    """Resolve voice name and language code from a language or voice string.
+
+    Returns:
+        Tuple of (voice_name, language_code)
+    """
+    voices = get_available_voices()
+
+    if language_or_voice.upper() in voices:
+        language = language_or_voice.upper()
+        voice = voices[language][0]
+        return voice, language
+    elif any(language_or_voice in v for v in voices.values()):
+        voice = language_or_voice
+        language = get_language_code(voice, voices)
+        return voice, language
+    else:
+        print(f"Error: Language or voice '{language_or_voice}' is not available.")
+        print("Available languages and voices:")
+        for lang, v in voices.items():
+            print(f"{lang}: {', '.join(v)}")
+        sys.exit(1)
 
 
 def show_progress(file: str, stop_event: threading.Event, stage: str) -> None:
@@ -738,10 +803,10 @@ def run_with_retries(
     raise last_exc
 
 
-def process_text_chunk(args: Tuple[str, str, str, int, str, str, float, int, float, str]) -> Dict[str, Any]:
+def process_text_chunk(args: Tuple[str, str, str, int, str, str, float, int, float, str]) -> ChunkResult:
     """Przetwarza jeden fragment tekstu na plik MP3.
 
-    args: (chunk_text, voice, language, chunk_id, base_name, temp_dir)
+    args: (chunk_text, voice, language, chunk_id, base_name, temp_dir, timeout_seconds, retries, backoff_seconds, output_dir)
     Zwraca słownik z informacjami o wyniku przetwarzania.
     """
     (
@@ -844,6 +909,7 @@ def process_text_chunk(args: Tuple[str, str, str, int, str, str, float, int, flo
         }
 
     except Exception as e:
+        logging.error("Chunk %d failed (voice=%s, lang=%s): %s", chunk_id, voice, language, e, exc_info=True)
         return {
             "chunk_id": chunk_id,
             "error": f"Chunk {chunk_id} failed (voice={voice}, lang={language}): {e}",
@@ -877,20 +943,7 @@ def txt_to_mp3_sequential(
         print(f"Error: File {input_file} does not exist.")
         sys.exit(1)
 
-    voices = get_available_voices()
-
-    if language_or_voice.upper() in voices:
-        language = language_or_voice.upper()
-        voice = voices[language][0]
-    elif any(language_or_voice in v for v in voices.values()):
-        voice = language_or_voice
-        language = get_language_code(voice, voices)
-    else:
-        print(f"Error: Language or voice '{language_or_voice}' is not available.")
-        print("Available languages and voices:")
-        for lang, v in voices.items():
-            print(f"{lang}: {', '.join(v)}")
-        sys.exit(1)
+    voice, language = _resolve_voice_and_language(language_or_voice)
 
     # Inicjalizacja zmiennych
     stop_event_aiff = None
@@ -909,10 +962,13 @@ def txt_to_mp3_sequential(
     current_time = datetime.datetime.now().strftime("%H-%M-%S")
     base_name = os.path.splitext(os.path.basename(input_file))[0]
     safe_lang = language.lower()
-    safe_voice = voice.lower()
+    safe_voice = re.sub(r"[^\w\-]", "_", voice.lower())
     output_stem = filename_template.format(base=base_name, lang=safe_lang, voice=safe_voice, time=current_time)
     output_file = os.path.join(output_dir, f"{output_stem}.mp3")
-    temp_aiff = f"__temp{current_time}-{voice}.aiff"
+
+    unique_id = uuid.uuid4().hex
+    temp_aiff = os.path.join(output_dir, f"__temp_{unique_id}.aiff")
+    temp_text_file = os.path.join(output_dir, f"__temp_text_{unique_id}.tmp-txt")
 
     # Verify that the output path does not escape the output directory
     abs_output_dir = os.path.abspath(output_dir)
@@ -930,6 +986,7 @@ def txt_to_mp3_sequential(
         except OSError as e:
             print(f"Error: Failed to read input file '{input_file}': {e}")
             sys.exit(1)
+
         file_read_time = time.time() - file_read_start
 
         print(f"Analyzing text ({len(original_text)} characters)...")
@@ -975,7 +1032,6 @@ def txt_to_mp3_sequential(
         progress_thread_aiff.start()
 
         # Zapisz tekst do pliku tymczasowego
-        temp_text_file = f"__temp_text_{current_time}.tmp-txt"
         with open(temp_text_file, "w", encoding="utf-8") as f:
             f.write(text)
 
@@ -1032,10 +1088,6 @@ def txt_to_mp3_sequential(
             raise subprocess.CalledProcessError(result.returncode, "afconvert")
 
         print(f"MP3 conversion completed in {format_time_duration(mp3_time)}")
-
-        # Zakończ
-        if os.path.exists(temp_aiff):
-            os.remove(temp_aiff)
 
         # Oblicz całkowity czas
         total_time = time.time() - total_start_time
@@ -1113,20 +1165,7 @@ def txt_to_mp3_parallel(
         print(f"Error: File {input_file} does not exist.")
         sys.exit(1)
 
-    voices = get_available_voices()
-
-    if language_or_voice.upper() in voices:
-        language = language_or_voice.upper()
-        voice = voices[language][0]
-    elif any(language_or_voice in v for v in voices.values()):
-        voice = language_or_voice
-        language = get_language_code(voice, voices)
-    else:
-        print(f"Error: Language or voice '{language_or_voice}' is not available.")
-        print("Available languages and voices:")
-        for lang, v in voices.items():
-            print(f"{lang}: {', '.join(v)}")
-        sys.exit(1)
+    voice, language = _resolve_voice_and_language(language_or_voice)
 
     try:
         _validate_inputs_safety(voice, language, output_dir, "{base}_{lang}-{voice}")
@@ -1134,6 +1173,7 @@ def txt_to_mp3_parallel(
         print(f"Error: {e}")
         sys.exit(1)
 
+    temp_dir_obj = None
     try:
         # Wczytaj i przeanalizuj plik
         print(f"Reading and analyzing file: {input_file}")
@@ -1146,10 +1186,11 @@ def txt_to_mp3_parallel(
             print(f"Error: Failed to read input file '{input_file}': {e}")
             sys.exit(1)
 
+        file_read_time = time.time() - file_read_start
         file_size_kb = len(original_text) / 1024
 
         # Określ czy używać sekwencyjnego przetwarzania
-        if file_size_kb < FILE_SIZE_THRESHOLDS["SMALL_KB"]:
+        if file_size_kb < FILE_SIZE_THRESHOLDS["SMALL_KB"] and not force_parts:
             print(f"File size: {file_size_kb:.1f} KB - using sequential processing")
             return txt_to_mp3_sequential(
                 input_file,
@@ -1161,9 +1202,12 @@ def txt_to_mp3_parallel(
             )
 
         # Oblicz liczbę części na podstawie rozmiaru pliku i zadanego rozmiaru części
-        split_size = split_kb
-        num_parts = max(1, int(file_size_kb / split_size))
-        print(f"File size: {file_size_kb:.1f} KB - splitting into {num_parts} parts (approx. {split_size:.1f}KB each)")
+        if force_parts and force_parts > 0:
+            num_parts = force_parts
+        else:
+            split_size = split_kb
+            num_parts = max(1, int(file_size_kb / split_size))
+        print(f"File size: {file_size_kb:.1f} KB - splitting into {num_parts} parts")
 
         # Wyczyść tekst
         analysis_start = time.time()
@@ -1183,11 +1227,11 @@ def txt_to_mp3_parallel(
         for i, chunk in enumerate(text_chunks):
             print(f"  Chunk {i}: {len(chunk)} characters")
 
-            # Przygotuj argumenty dla procesów
-            base_name = os.path.splitext(os.path.basename(input_file))[0]
-            temp_dir = f"{TEMP_DIR_PREFIX}_{datetime.datetime.now().strftime('%H-%M-%S')}"
-            os.makedirs(temp_dir, exist_ok=True)
-            os.makedirs(output_dir, exist_ok=True)
+        # Przygotuj katalog tymczasowy i katalog docelowy POZA pętlą logowania chunków
+        base_name = os.path.splitext(os.path.basename(input_file))[0]
+        temp_dir_obj = tempfile.TemporaryDirectory(prefix=f"{TEMP_DIR_PREFIX}_")
+        temp_dir = temp_dir_obj.name
+        os.makedirs(output_dir, exist_ok=True)
 
         process_args = []
         for i, chunk in enumerate(text_chunks):
@@ -1206,9 +1250,10 @@ def txt_to_mp3_parallel(
                 )
             )
 
-        # Uruchom równoległe przetwarzanie
-        max_procs = max(1, min(len(text_chunks), cpu_count()))
-        print(f"\nStarting parallel processing with {max_procs} processes...")
+        # Uruchom równoległe przetwarzanie - max wolny przynajmniej 1 rdzeń (cpu_count() - 1)
+        max_allowed_workers = max(1, cpu_count() - 1)
+        max_procs = max(1, min(len(text_chunks), max_allowed_workers))
+        print(f"\nStarting parallel processing with {max_procs} processes (leaving 1 CPU core free)...")
         parallel_start = time.time()
 
         with Pool(processes=max_procs) as pool:
@@ -1217,13 +1262,13 @@ def txt_to_mp3_parallel(
         parallel_time = time.time() - parallel_start
 
         # Przeanalizuj wyniki
-        successful_results = [r for r in results if r["success"]]
-        failed_results = [r for r in results if not r["success"]]
+        successful_results = [r for r in results if r.get("success")]
+        failed_results = [r for r in results if not r.get("success")]
 
         if failed_results:
             print(f"\nERRORS occurred in {len(failed_results)} chunks:")
             for result in failed_results:
-                print(f"  Chunk {result['chunk_id']}: {result['error']}")
+                print(f"  Chunk {result.get('chunk_id')}: {result.get('error', 'Unknown error')}")
 
             if len(successful_results) == 0:
                 print("All chunks failed - aborting.")
@@ -1233,7 +1278,7 @@ def txt_to_mp3_parallel(
 
         # Podsumowanie
         total_time = time.time() - total_start_time
-        total_size = sum(r["file_size"] for r in successful_results)
+        total_size = sum(r.get("file_size", 0.0) for r in successful_results)
 
         print("\n=== PARALLEL CONVERSION COMPLETED ===")
         print(f"Successful chunks: {len(successful_results)}/{len(text_chunks)}")
@@ -1244,10 +1289,7 @@ def txt_to_mp3_parallel(
             print(f"  {result['output_file']} ({result['file_size']:.2f} MB)")
 
         print("\n=== TIMING SUMMARY ===")
-        print(
-            "File reading:       "
-            + f"{format_time_duration(time.time() - file_read_start - analysis_time - split_time - parallel_time)}"
-        )
+        print(f"File reading:       {format_time_duration(file_read_time)}")
         print(f"Text analysis:      {format_time_duration(analysis_time)}")
         print(f"Text splitting:     {format_time_duration(split_time)}")
         print(f"Parallel processing: {format_time_duration(parallel_time)}")
@@ -1262,18 +1304,15 @@ def txt_to_mp3_parallel(
         print(f"Characters processed: {len(original_text):,}")
         print(f"Processing speed:     {chars_per_second:.0f} chars/sec")
         print(f"                      {words_per_minute:.0f} words/min")
-        print(f"Parallelization:      {len(text_chunks)} chunks, {min(len(text_chunks), cpu_count())} processes")
+        print(f"Parallelization:      {len(text_chunks)} chunks, {max_procs} processes")
 
     except Exception as e:
         print(f"\nUnexpected error (parallel, file={input_file}, voice/lang={language_or_voice}): {e}")
         sys.exit(1)
     finally:
-        # Cleanup temp directory
-        if "temp_dir" in locals() and os.path.exists(temp_dir):
+        if temp_dir_obj:
             try:
-                import shutil
-
-                shutil.rmtree(temp_dir)
+                temp_dir_obj.cleanup()
             except OSError:
                 pass
 

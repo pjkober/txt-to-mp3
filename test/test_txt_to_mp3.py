@@ -355,3 +355,65 @@ def test_error_handling_paths(monkeypatch, tmp_path: Path):
     # Test with invalid parameters that should trigger validation errors
     # This would require more extensive mocking of the class structure
     pass
+
+
+def test_resolve_voice_and_language(monkeypatch):
+    """Test _resolve_voice_and_language helper function."""
+    mock_voices = {"EN": ["Samantha", "Alex"], "PL": ["Zosia (Enhanced)"]}
+    monkeypatch.setattr(mod, "get_available_voices", lambda: mock_voices)
+
+    # Test resolving by language code
+    voice, lang = mod._resolve_voice_and_language("EN")
+    assert voice == "Samantha"
+    assert lang == "EN"
+
+    # Test resolving by voice name
+    voice, lang = mod._resolve_voice_and_language("Zosia (Enhanced)")
+    assert voice == "Zosia (Enhanced)"
+    assert lang == "pl"
+
+    # Test resolving invalid input raises SystemExit
+    with pytest.raises(SystemExit):
+        mod._resolve_voice_and_language("NonExistentVoice")
+
+
+def test_environment_setup_error_alias():
+    """Test EnvironmentSetupError class and EnvironmentError alias."""
+    assert issubclass(mod.EnvironmentSetupError, mod.TextToMP3Error)
+    assert mod.EnvironmentError is mod.EnvironmentSetupError
+
+
+def test_max_worker_processes_limit(monkeypatch, tmp_path: Path):
+    """Test that parallel processing respects max CPU core limit (leaving 1 core free)."""
+    test_file = tmp_path / "large_test.txt"
+    # Create file > 200KB to ensure parallel path runs
+    test_file.write_text(("Paragraph test with more content to fill bytes.\n\n") * 6000, encoding="utf-8")
+
+    mock_voices = {"EN": ["Samantha"]}
+    monkeypatch.setattr(mod, "get_available_voices", lambda: mock_voices)
+
+    # Mock cpu_count to 8 cores
+    monkeypatch.setattr(mod, "cpu_count", lambda: 8)
+
+    captured_procs = []
+
+    class MockPool:
+        def __init__(self, processes=None):
+            captured_procs.append(processes)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            return False
+
+        def map(self, func, iterable):
+            return [{"chunk_id": i, "file_size": 0.1, "success": True, "output_file": "out.mp3"} for i, _ in enumerate(iterable)]
+
+    monkeypatch.setattr(mod, "Pool", MockPool)
+
+    mod.txt_to_mp3_parallel(str(test_file), "EN", split_kb=10, output_dir=str(tmp_path))
+    assert len(captured_procs) == 1
+    # 8 cores total -> max_allowed_workers = 7 (leaving 1 free)
+    assert captured_procs[0] == 7
+
