@@ -6,6 +6,7 @@ A Python tool for converting text files to MP3 audio files using macOS text-to-s
 
 - **macOS TTS Engine**: Convert text files to audio using macOS `say` and `afconvert`.
 - **Parallel Processing**: Automatically split larger files by paragraph boundaries and process them concurrently using multiple CPU cores.
+- **CPU Load Management**: Automatically limits worker processes to `max(1, cpu_count() - 1)` to leave 1 CPU core free for other applications.
 - **Smart Text Sanitization**: Clean text of problematic symbols and unicode characters before TTS generation.
 - **Security Checkpoints**: Input sanitization to prevent directory traversal and control character injection.
 - **Logging Path Redaction**: Automatic sanitization of logs to replace absolute user directories with `~` for privacy.
