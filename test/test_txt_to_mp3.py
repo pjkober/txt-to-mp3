@@ -267,7 +267,7 @@ def test_txt_to_mp3_parallel_mixed_results(monkeypatch, tmp_path: Path):
         if chunk_id % 2 == 0:
             # success
             outdir = args[9]
-            outfile = Path(outdir) / f"{args[4]}_{chunk_id}.mp3"
+            outfile = Path(outdir) / f"{args[4]}_{chunk_id:02d}.mp3"
             outfile.parent.mkdir(parents=True, exist_ok=True)
             outfile.write_bytes(b"ok")
             return {"chunk_id": chunk_id, "output_file": str(outfile), "file_size": 1.0, "success": True}
@@ -408,7 +408,10 @@ def test_max_worker_processes_limit(monkeypatch, tmp_path: Path):
             return False
 
         def map(self, func, iterable):
-            return [{"chunk_id": i, "file_size": 0.1, "success": True, "output_file": "out.mp3"} for i, _ in enumerate(iterable)]
+            return [
+                {"chunk_id": i, "file_size": 0.1, "success": True, "output_file": "out.mp3"}
+                for i, _ in enumerate(iterable)
+            ]
 
     monkeypatch.setattr(mod, "Pool", MockPool)
 
@@ -416,4 +419,3 @@ def test_max_worker_processes_limit(monkeypatch, tmp_path: Path):
     assert len(captured_procs) == 1
     # 8 cores total -> max_allowed_workers = 7 (leaving 1 free)
     assert captured_procs[0] == 7
-

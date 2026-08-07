@@ -402,7 +402,7 @@ def test_partial_chunk_processing_failures(monkeypatch, tmp_path: Path):
         # Success case - create output file
         output_dir = args[9]
         base_name = args[4]
-        output_file = Path(output_dir) / f"{base_name}_{chunk_id}.mp3"
+        output_file = Path(output_dir) / f"{base_name}_{chunk_id:02d}.mp3"
         output_file.parent.mkdir(parents=True, exist_ok=True)
         output_file.write_bytes(b"fake mp3 data")
 

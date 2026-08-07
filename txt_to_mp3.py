@@ -14,7 +14,7 @@ import tempfile
 import uuid
 from functools import lru_cache
 from multiprocessing import Pool, cpu_count
-from typing import Any, Dict, List, Tuple, Optional, TypedDict
+from typing import Dict, List, Optional, Tuple, TypedDict
 
 __all__ = [
     "TextToMP3Error",
@@ -806,7 +806,8 @@ def run_with_retries(
 def process_text_chunk(args: Tuple[str, str, str, int, str, str, float, int, float, str]) -> ChunkResult:
     """Przetwarza jeden fragment tekstu na plik MP3.
 
-    args: (chunk_text, voice, language, chunk_id, base_name, temp_dir, timeout_seconds, retries, backoff_seconds, output_dir)
+    args: (chunk_text, voice, language, chunk_id, base_name,
+           temp_dir, timeout_seconds, retries, backoff_seconds, output_dir)
     Zwraca słownik z informacjami o wyniku przetwarzania.
     """
     (
@@ -825,7 +826,7 @@ def process_text_chunk(args: Tuple[str, str, str, int, str, str, float, int, flo
     # Nazwy plików
     temp_text_file = os.path.join(temp_dir, f"temp_text_{chunk_id}.tmp-txt")
     temp_aiff_file = os.path.join(temp_dir, f"temp_audio_{chunk_id}.aiff")
-    output_mp3_file = os.path.join(output_dir, f"{base_name}_{chunk_id}.mp3")
+    output_mp3_file = os.path.join(output_dir, f"{base_name}_{chunk_id:02d}.mp3")
 
     # Verify that the output path does not escape the output directory
     abs_output_dir = os.path.abspath(output_dir)
